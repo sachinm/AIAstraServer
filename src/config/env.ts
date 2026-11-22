@@ -224,6 +224,46 @@ export function getKundliSyncLeaseMs(): number {
   return getKundliSyncMaxMs() + 3 * 60_000;
 }
 
+/**
+ * Waits (ms) between tries of a chart-data database write that failed with a passing database error (pool timeout,
+ * connection dropped, "service temporarily unavailable"; src/reading/chartData/dbWriter.ts). One try more than there
+ * are waits. CHART_DATA_DB_RETRY_MS, comma-separated, each 50–60000, at most 8; default 500,2000,5000,10000.
+ */
+export function getChartDataDbRetryDelaysMs(): number[] {
+  const list = listEnv('CHART_DATA_DB_RETRY_MS', ['500', '2000', '5000', '10000'])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 50 && n <= 60_000)
+    .map(Math.round)
+    .slice(0, 8);
+  return list.length ? list : [500, 2000, 5000, 10000];
+}
+
+/**
+ * A sync run whose engine pull threw (doc 14 §3 "Fixes found by today's test") re-invokes itself at most this many
+ * times in a row before leaving the chart to the 15-minute sweep. KUNDLI_SYNC_RETRY_MAX (0–10), default 5.
+ */
+export function getKundliSyncRetryMax(): number {
+  return parseClampedIntEnv('KUNDLI_SYNC_RETRY_MAX', 5, 0, 10);
+}
+
+/**
+ * The wait before the re-invoke after the n-th failed pull in a row (n from 0): 10 s, 30 s, 60 s, 120 s, then 240 s.
+ * KUNDLI_SYNC_RETRY_BACKOFF_MS, comma-separated, each 0–300000; default 10000,30000,60000,120000,240000.
+ */
+export function getKundliSyncRetryBackoffMs(attempt: number): number {
+  const list = listEnv('KUNDLI_SYNC_RETRY_BACKOFF_MS', ['10000', '30000', '60000', '120000', '240000'])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0 && n <= 300_000);
+  const steps = list.length ? list : [10_000, 30_000, 60_000, 120_000, 240_000];
+  const i = Math.max(0, Math.min(Math.floor(attempt), steps.length - 1));
+  return Math.round(steps[i]!);
+}
+
+/** A `kundli_data` row left `fetching` longer than this is reset to `failed` by the sweep and asked again. KUNDLI_DATA_STUCK_FETCH_MIN (2–1440), default 10. */
+export function getKundliDataStuckFetchMs(): number {
+  return parseClampedIntEnv('KUNDLI_DATA_STUCK_FETCH_MIN', 10, 2, 1440) * 60_000;
+}
+
 /** Kundlis one `kundli-sync-sweep` event processes, oldest first, one after another. KUNDLI_SYNC_SWEEP_BATCH (1–50), default 5. */
 export function getKundliSyncSweepBatch(): number {
   const n = Number(process.env.KUNDLI_SYNC_SWEEP_BATCH);

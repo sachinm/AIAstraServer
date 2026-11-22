@@ -18,6 +18,7 @@ import { sealParam } from '../../lib/pii/rawSql.js';
 import { piiHash } from '../../lib/pii/hash.js';
 import { getChartDataFailedMaxTries } from '../../config/env.js';
 import { DIGEST_VERSION } from '../digest/types.js';
+import { serialRetryRepo } from './dbWriter.js';
 import { isRetryScheduled, PIPELINE_GIVE_UP_FAILURES, retryVerdict } from '../pipeline/retry.js';
 
 export type ItemStatus = 'ready' | 'missing' | 'failed' | 'unsupported';
@@ -272,13 +273,27 @@ function toItem(key: string, id: string, variant: string, row: StoredRow | undef
   return { key, id, variant, status: row.status, source: null, payload: null, ...(row.error ? { error: row.error } : {}), ...(row.fetchedAt ? { triedAt: row.fetchedAt.toISOString() } : {}) };
 }
 
-async function pool<T>(items: T[], n: number, run: (t: T) => Promise<void>): Promise<void> {
+/**
+ * Run `run` over `items`, `n` at a time. When one throws, no new item starts, every item already running is let finish
+ * (so its row is written, not left `fetching` by a worker nobody waits for), and then the first error is thrown.
+ */
+export async function pool<T>(items: T[], n: number, run: (t: T) => Promise<void>): Promise<void> {
   let i = 0;
+  let failed = false;
+  let first: unknown;
   await Promise.all(
     Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (i < items.length) await run(items[i++]!);
+      while (!failed && i < items.length) {
+        try {
+          await run(items[i++]!);
+        } catch (err) {
+          if (!failed) first = err;
+          failed = true;
+        }
+      }
     })
   );
+  if (failed) throw first;
 }
 
 let typesCache: { at: number; types: Map<string, ChartDataType> } | null = null;
@@ -706,8 +721,16 @@ export function payloadHash(payload: unknown): string {
   return piiHash(JSON.stringify(payload ?? null), { alg: 'md5' });
 }
 
-/** Prisma implementation of the repository. */
+/**
+ * Prisma implementation of the repository. Its writes go through one serial writer and every call is retried on a
+ * passing database error (./dbWriter.ts), so four engine calls in flight never wait on a one-connection pool.
+ */
 export function prismaChartDataRepo(prisma: PrismaClient): ChartDataRepo {
+  return serialRetryRepo(basePrismaChartDataRepo(prisma));
+}
+
+/** The plain Prisma repository: one call, one query, no queue and no retry. */
+export function basePrismaChartDataRepo(prisma: PrismaClient): ChartDataRepo {
   return {
     async loadTypes() {
       return (await prisma.chartDataType.findMany()) as unknown as ChartTypeRow[];
