@@ -22,6 +22,7 @@ import { annualSetKeys } from '../digest/annualSet.js';
 import { parseApplicability } from '../self/clock.js';
 import { buildManifest, gapsOf, verdictOf, type ActivationSpan, type Gap, type ItemState, type ManifestInput, type ManifestItem, type StoredStatusRow, type Verdict } from './manifest.js';
 import { STAGE_LINES, type PipelineStage, type PipelineView } from './types.js';
+import type { PrepJobCounts } from '../prep/queue.js';
 
 export interface PipelineContext {
   digestStatus: string | null;
@@ -33,6 +34,8 @@ export interface PipelineContext {
   syncFailed: boolean;
   /** READING_PREP=1: after the chart is ready the stage is `preparing` until the queue (phase 2) moves it on */
   prep?: boolean;
+  /** READING_PREP=1: the chart's preparation jobs (src/reading/prep/queue.ts); `ready` when every one is settled */
+  prepJobs?: PrepJobCounts | null;
 }
 
 export interface PipelineStatus {
@@ -56,7 +59,8 @@ export function stageOf(items: readonly ManifestItem[], c: PipelineContext): Pip
   if (req.some((x) => x.state === 'retrying' || x.state === 'gap')) return 'blocked';
   if (c.digestStatus === 'building') return 'chart_ready';
   if (c.digestStatus !== 'ready' || req.some((x) => x.state === 'waiting')) return 'checking';
-  return c.prep ? 'preparing' : 'ready';
+  if (!c.prep) return 'ready';
+  return c.prepJobs?.allSettled ? 'ready' : 'preparing';
 }
 
 /** PURE. The manifest, its verdicts, gaps, counts and the stage. */
@@ -66,13 +70,16 @@ export function computePipeline(input: ManifestInput, c: PipelineContext): Pipel
   for (const x of items) counts[x.state] += 1;
   // progress counts what is meant to arrive now; optional items still filling in behind are left out
   const counted = items.filter((x) => x.state !== 'filling');
+  const stage = stageOf(items, c);
+  // READING_PREP=1 (doc 11 §4.8): once the chart is ready, progress is the preparation jobs
+  const jobs = c.prep && c.prepJobs && (stage === 'preparing' || stage === 'ready') ? c.prepJobs : null;
   return {
-    stage: stageOf(items, c),
+    stage,
     verdict: verdictOf(items),
     verdicts: { chat: verdictOf(items, 'chat'), pass1: verdictOf(items, 'pass1') },
     gaps: gapsOf(items),
-    done: counted.filter((x) => x.state === 'ok' || x.state === 'gap').length,
-    total: counted.length,
+    done: jobs ? jobs.settled : counted.filter((x) => x.state === 'ok' || x.state === 'gap').length,
+    total: jobs ? jobs.total : counted.length,
     counts,
     items,
   };
@@ -242,16 +249,56 @@ export async function writePipelineRow(prisma: PrismaClient, kundliId: string, s
 }
 
 /**
- * Recompute the chart's status from the stored rows and store it. Called at the end of every sync, digest and clock run.
- * Never throws; null when the chart is gone or a read failed (logged).
+ * READING_PREP=1 only (doc 11 §4.3): the queue's part of a recompute. `jobs` writes the chart's jobs when missing and
+ * returns their counts (null when they cannot be read: M57 not applied); `kick` sends the `reading-prep` event.
  */
-export async function recomputePipeline(prisma: PrismaClient, kundliId: string, opts: { now?: Date; trigger: 'sync' | 'digest' | 'clock' | 'script'; deps?: PipelineLoadDeps }): Promise<PipelineStatus | null> {
+export interface PrepHook {
+  jobs: (prisma: PrismaClient, kundliId: string, now: Date) => Promise<PrepJobCounts | null>;
+  kick: (prisma: PrismaClient, kundliId: string) => Promise<unknown>;
+}
+
+const defaultPrepHook: PrepHook = {
+  async jobs(prisma, kundliId, now) {
+    try {
+      const q = await import('../prep/queue.js');
+      await q.ensurePrepJobs(prisma, kundliId);
+      return q.countJobs(await q.readPrepJobs(prisma, kundliId), now);
+    } catch (e) {
+      queueLogError({ event: 'reading_prep_jobs_unreadable', kundli_id: kundliId, error: (e as Error).message?.slice(0, 200) });
+      return null;
+    }
+  },
+  async kick(prisma, kundliId) {
+    const d = await import('../prep/dispatch.js');
+    return d.scheduleReadingPrep(prisma, kundliId);
+  },
+};
+
+export type PipelineTrigger = 'sync' | 'digest' | 'clock' | 'script' | 'prep';
+
+/**
+ * Recompute the chart's status from the stored rows and store it. Called at the end of every sync, digest and clock run,
+ * and (READING_PREP=1) at the end of every preparation run. With READING_PREP=1 a chart that is ready gets its
+ * preparation jobs written here (doc 11 §4.3: "All jobs are written when the chart becomes ready"), its stage is
+ * `preparing` until every job is settled, then `ready`, and its progress is the jobs; when a job is runnable the
+ * `reading-prep` event is sent (not from a preparation run's own recompute: it re-invokes itself). With READING_PREP=0
+ * nothing here touches the queue. Never throws; null when the chart is gone or a read failed (logged).
+ */
+export async function recomputePipeline(prisma: PrismaClient, kundliId: string, opts: { now?: Date; trigger: PipelineTrigger; deps?: PipelineLoadDeps; prep?: PrepHook }): Promise<PipelineStatus | null> {
   const now = opts.now ?? new Date();
   try {
     const loaded = await loadPipelineInput(prisma, kundliId, now, opts.deps);
     if (!loaded) return null;
-    const s = computePipeline(loaded.input, loaded.context);
+    let s = computePipeline(loaded.input, loaded.context);
+    let jobs: PrepJobCounts | null = null;
+    if (loaded.context.prep && s.stage === 'preparing') {
+      jobs = await (opts.prep ?? defaultPrepHook).jobs(prisma, kundliId, now);
+      s = computePipeline(loaded.input, { ...loaded.context, prepJobs: jobs });
+    }
     const stored = await writePipelineRow(prisma, kundliId, s, now);
+    if (jobs && s.stage === 'preparing' && jobs.runnable > 0 && opts.trigger !== 'prep') {
+      await (opts.prep ?? defaultPrepHook).kick(prisma, kundliId).catch((e: Error) => queueLogError({ event: 'reading_prep_kick_failed', kundli_id: kundliId, error: e.message?.slice(0, 200) }));
+    }
     queueLog({
       event: 'kundli_pipeline',
       kundli_id: kundliId,

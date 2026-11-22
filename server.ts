@@ -61,6 +61,7 @@ import { intentForFocus } from './src/reading/clarify/service.js';
 import { FRAMES, SUBJECT_IDS, type SubjectId } from './src/reading/packs/frames.js';
 import { isCacheSweepEvent, runScheduledSweep, startPeriodicSweep } from './src/reading/llm/cacheSweep.js';
 import { handleKundliSyncEvent, parseKundliSyncEvent } from './src/services/kundliSyncWorker.js';
+import { handleReadingPrepEvent, parseReadingPrepEvent } from './src/reading/prep/dispatch.js';
 import { handleKundliDigestEvent, parseKundliDigestEvent } from './src/reading/digest/event.js';
 import { handleDashaDeepEvent, parseDashaDeepEvent } from './src/workers/dashaDeep.js';
 import { withDashaDeepFocus } from './src/workers/dashaDeepFocus.js';
@@ -141,7 +142,7 @@ app.use(
 app.use(noStoreMiddleware);
 
 // Lambda Web Adapter forwards non-HTTP events (EventBridge schedules) here as POST bodies (AWS_LWA_PASS_THROUGH_PATH).
-// Handled: the LLM cache sweep, the kundli digest (kundli-digest, kundli-digest-sweep), and the background chart pull (kundli-sync from this Lambda's own async invoke,
+// Handled: the LLM cache sweep, the kundli digest (kundli-digest, kundli-digest-sweep), the preparation queue (reading-prep), and the background chart pull (kundli-sync from this Lambda's own async invoke,
 // kundli-sync-sweep from EventBridge; docs/reading-engine/31). The response is sent only when the work is done, so the
 // invocation lives as long as the pull. Anything else is acknowledged and ignored.
 app.post('/events', async (req, res) => {
@@ -159,6 +160,10 @@ app.post('/events', async (req, res) => {
   }
   const kundliSync = parseKundliSyncEvent(req.body);
   if (kundliSync) return res.json(await handleKundliSyncEvent(kundliSync, { prisma }));
+  // the preparation queue (docs/techniques/11 rev 4 §4.3): one chart's jobs, token-checked like kundli-sync; with
+  // READING_PREP=0 the event is answered `off` and nothing runs
+  const readingPrep = parseReadingPrepEvent(req.body);
+  if (readingPrep) return res.json(await handleReadingPrepEvent(readingPrep, { prisma }));
   if (!isCacheSweepEvent(req.body)) return res.status(204).end();
   // the visit log and error telemetry retentions run with the sweep; failures must not stop the sweep's answer
   await new PrismaAssistantStore(prisma).purge(new Date()).catch((err: Error) => console.warn(JSON.stringify({ msg: 'assistant purge failed', error: err.message.slice(0, 200) })));

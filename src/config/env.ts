@@ -1900,3 +1900,66 @@ export function getAnnualSpanYears(): number {
 export function isAnnualTpAllVargas(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.ANNUAL_TP_ALL_VARGAS?.trim() === '1';
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The preparation queue (docs/techniques/11 rev 4 §4.3, §4.8, phase 2). Read only when READING_PREP=1.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Charts prepared at the same time across the fleet (`READING_PREP_CHARTS`, 1..20, default 2; a soft cap, §4.3). */
+export function getReadingPrepCharts(): number {
+  return parseClampedIntEnv('READING_PREP_CHARTS', 2, 1, 20);
+}
+
+/** Model calls in flight per chart (`READING_PREP_PARALLEL`, 1..32, default 12); 1 = strict sequence (open point B). */
+export function getReadingPrepParallel(): number {
+  return parseClampedIntEnv('READING_PREP_PARALLEL', 12, 1, 32);
+}
+
+/** Jobs of one chart run side by side in one invocation (`READING_PREP_JOBS`, 1..12, default 12); 1 = one at a time. */
+export function getReadingPrepJobs(): number {
+  return parseClampedIntEnv('READING_PREP_JOBS', 12, 1, 12);
+}
+
+/** Minutes of `preparing` after which the gate falls back to per dashboard (`READING_GATE_FALLBACK_MIN`, 1..240, default 15). */
+export function getReadingGateFallbackMin(): number {
+  return parseClampedIntEnv('READING_GATE_FALLBACK_MIN', 15, 1, 240);
+}
+
+/** Minutes one `reading-prep` invocation keeps claiming jobs (`READING_PREP_BUDGET_MIN`, 1..13, default 10 of the 15). */
+export function getReadingPrepBudgetMin(): number {
+  return parseClampedIntEnv('READING_PREP_BUDGET_MIN', 10, 1, 13);
+}
+
+/** Minutes a claimed job's lease holds (`READING_PREP_LEASE_MIN`, 2..30, default 5); a lapsed lease is requeued by the sweep. */
+export function getReadingPrepLeaseMin(): number {
+  return parseClampedIntEnv('READING_PREP_LEASE_MIN', 5, 2, 30);
+}
+
+/** Tries of one job before it is `failed` (`READING_PREP_ATTEMPTS`, 1..10, default 3). */
+export function getReadingPrepAttempts(): number {
+  return parseClampedIntEnv('READING_PREP_ATTEMPTS', 3, 1, 10);
+}
+
+/** Minutes before a `failed` job is tried again (`READING_PREP_FAILED_RETRY_MIN`, 5..1440, default 30). */
+export function getReadingPrepFailedRetryMin(): number {
+  return parseClampedIntEnv('READING_PREP_FAILED_RETRY_MIN', 30, 5, 1440);
+}
+
+/**
+ * The houses and charts each board's slice of engine rows is selected by (doc 11 §4.3 jobs 2–4; §4.5 fault 1): the
+ * digest's own house, planet and yoga rows for these house numbers in these charts, nothing graded or computed. Env
+ * `PREP_SLICE_<BOARD>_HOUSES` and `PREP_SLICE_<BOARD>_VARGAS` (comma lists). Defaults are the houses and charts the Love
+ * and Work boards read today (`area/love.ts`, `area/work.ts`), restated here as configuration so `prep/` imports neither.
+ */
+export function getPrepBoardSliceSpec(board: 'love' | 'work'): { houses: number[]; vargas: string[] } {
+  const DEFAULTS = {
+    love: { houses: ['7', '5', '11', '2', '4', '8', '12'], vargas: ['D1', 'D9', 'D7'] },
+    work: { houses: ['10', '6', '1', '2', '11', '3', '7', '9', '12'], vargas: ['D1', 'D10', 'D9', 'D60'] },
+  } as const;
+  const key = board.toUpperCase();
+  const houses = listEnv(`PREP_SLICE_${key}_HOUSES`, DEFAULTS[board].houses)
+    .map(Number)
+    .filter((h) => Number.isInteger(h) && h >= 1 && h <= 12);
+  const vargas = listEnv(`PREP_SLICE_${key}_VARGAS`, DEFAULTS[board].vargas).filter((v) => /^D\d{1,3}$/.test(v));
+  return { houses: [...new Set(houses)], vargas: [...new Set(vargas)] };
+}

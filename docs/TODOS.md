@@ -4434,3 +4434,41 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
   retry finish it (no Gemini cache then: the chart is already completed).
 - **P3 · open · The test script polls through the same 1-connection pool** (`scripts/registration-pull-test.ts`), which
   adds contention to the pull it measures. Done: poll with a plain client.
+## Filed 2026-11-22 by prep phase 2 build (branch feat/prep-p2-queue, doc 11 rev 4 §8 steps 4–5)
+
+- **P1 · open · Apply M57 before this branch deploys (owner: deploy session).** `20261122200000_reading_prep_m57` adds
+  `kundli_slices.scope_key`; `src/reading/slices/store.ts` (upsert and findMany) and `src/reading/clocks/layerCache.ts`
+  read that table without a select list, so with the new client and no column those reads fail, even with
+  READING_PREP=0. Done: M57 applied (`prisma migrate deploy`) before the API Lambda carrying this branch is deployed.
+- **P2 · open · `READING_PREP_CHARTS` is a soft cap.** `claimChartLease` (`src/reading/prep/queue.ts`) counts other live
+  leases in a subquery of the same INSERT; two invocations starting in the same instant can briefly hold one chart more.
+  Done: accepted, or an advisory lock around the count.
+- **P2 · open · Plan/code mismatch: jobs are written at `preparing`, not `chart_ready`.** In `pipeline/status.ts`
+  `chart_ready` means the digest is still building, and the processors need the digest, so the jobs are written by the
+  recompute that would return `preparing` (chart ready and digest built). Done: doc 11 §4.2/§4.3 wording updated.
+- **P2 · open · Doc 11 §4.8 and §5 disagree on a dashboard whose job failed for good.** §4.8 implies that dashboard
+  stays locked; §5 says a board builds on open after any preparation failure. Built as settled = open (the brief and §5);
+  a retry of a failed job keeps `settled_at` so an open chart is not re-locked. Done: Sachin picks one; the doc says it.
+- **P2 · open · With READING_PREP=1 every digest rebuild re-locks the gate** until the chart is prepared again
+  (`digest/build.ts` → `resetPrepJobs` clears `settled_at`). Matches §4.8 "Existing charts" for the switch-on, but also
+  applies to every engine-release rebuild. Done: accepted, or settled_at kept across a rebuild whose inputs hash the same.
+- **P2 · open · Only the build door names its dashboard to the gate.** `queueSelfReadingBuild` passes `{ dashboard }`;
+  `boards/v3Service.ts`, `self/v3/service.ts`, `self/v2api/service.ts` and `routes/areaRoutes.ts` call `readingGate`
+  without one, so after 15 minutes the per-dashboard fallback does not open them (they open only when every job is
+  settled). Done: each door passes its board.
+- **P2 · open · Rule 10 tension: Node-worked ledgers are stored as prepared units.** The chart job stores the
+  sub-technique outputs (S1–S10, incl. the promise and risk ledgers), the 12 area briefs and the promise ledger in the
+  natal core, as doc 11 §4.9 lists them as kept suppliers; §6 rule 10 says a prepared answer holds engine rows and model
+  findings only. `self/sub/promise` is reached transitively through `runSelfSubTechniques` (the static import test
+  checks direct imports only). Done: Sachin decides whether these units stay, or the doc 07 E6 engine fields replace them.
+- **P3 · open · `kundli_slices.scope_key` is added and written by nothing yet.** Phase 3 (agent slices per scope) writes
+  it. Done: written by the phase 3 slice store, or dropped.
+- **P3 · open · Board slices hold natal digest rows only.** Love/Work slices carry the digest's house, planet, point and
+  yoga rows for the board's houses and charts; dated activation rows by house are left to the phase 3 period cells.
+  Done: phase 3 decides whether a board slice also carries its houses' dated rows.
+- **P3 · open · The main checkout's Prisma client was regenerated from this worktree's schema** (shared
+  `node_modules/.prisma` through the junction). Done: `npx prisma generate` run again from the main checkout (Haiku
+  sub-agent) once this branch is merged or dropped.
+- **P3 · open · The phase 2 tests are written and not run** (owner's instruction for this cycle):
+  `tests/unit/reading/prep/{order,queue,store,processors,gatePrep,imports,dispatch}.test.ts` and the two new
+  `rawSqlAllowList` entries. Done: `npx vitest run tests/unit/reading/prep tests/unit/rawSqlAllowList.test.ts` passes.
