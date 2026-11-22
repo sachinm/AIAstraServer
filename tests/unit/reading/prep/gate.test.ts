@@ -64,6 +64,16 @@ describe('the rule', () => {
     expect(fallbackStage(facts({ chartStatus: 'failed' }))).toBe('blocked');
     expect(fallbackStage(facts({ digestStatus: 'pending' }))).toBe('checking');
   });
+
+  it('an inactive account: an unfinished chart says inactive, not pulling (doc 14 §3); a ready one stays ready', () => {
+    expect(fallbackStage(facts({ chartStatus: 'pending', anyRows: true, inactive: true }))).toBe('inactive');
+    expect(fallbackStage(facts({ chartStatus: 'building', inactive: true }))).toBe('inactive');
+    expect(fallbackStage(facts({ inactive: true }))).toBe('ready');
+    // a row stored before the account went inactive still says pulling: the live account wins
+    const v = gateView(facts({ chartStatus: 'pending', anyRows: true, inactive: true }), { stage: 'pulling', verdict: 'incomplete', done: 126, total: 209, gaps: [], updatedAt: NOW });
+    expect(v).toMatchObject({ stage: 'inactive', locked: true, reason: 'chart' });
+    expect(v.line).toBe('This account is not active, so its chart is not being prepared.');
+  });
 });
 
 describe('readingGate against the stored rows', () => {

@@ -15,7 +15,6 @@ import {
 import { validateSignUpInput } from '../lib/validators.js';
 import { enqueueKundliSync } from './kundliQueueService.js';
 import { scheduleKundliSync } from './kundliSyncWorker.js';
-import { ensureGeminiCacheForUser } from './geminiCacheService.js';
 import { assertTurnstileIfConfigured } from './turnstileService.js';
 import { z } from 'zod';
 import type { signUpSchema } from '../lib/validators.js';
@@ -176,9 +175,7 @@ async function completeLogin(user: { id: string; role: string | null; locked?: b
     });
     // background pull in its own Lambda invocation (docs/reading-engine/31); in-process when not on Lambda
     await scheduleKundliSync(loginKundliId, { prisma });
-    ensureGeminiCacheForUser(prisma, user.id).catch((err) => {
-      console.error('ensureGeminiCacheForUser after login failed:', (err as Error).message);
-    });
+    // no Gemini cache at login (docs/gemini-cache/README.md): chat makes its own when a question is asked
   }
 
   const role = row?.role ?? user.role ?? 'user';
@@ -364,8 +361,6 @@ export async function signup(
   });
   // background pull in its own Lambda invocation (docs/reading-engine/31); in-process when not on Lambda
   await scheduleKundliSync(signupKundliId, { prisma });
-  ensureGeminiCacheForUser(prisma, created.id).catch((err) => {
-    console.error('ensureGeminiCacheForUser after signup failed:', (err as Error).message);
-  });
+  // no Gemini cache at sign-up (docs/gemini-cache/README.md): chat makes its own when a question is asked
   return { success: true, message: SIGNUP_CODE_MESSAGE };
 }

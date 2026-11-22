@@ -15,13 +15,14 @@ import { getKundliSyncLeaseMs, getPipelineRequiredDashas, isReadingPrepEnabled }
 import { queueLog, queueLogError } from '../../lib/queueLogger.js';
 import type { ChartDataType } from '../chartData/catalog.js';
 import { loadRegistrationPlan } from '../chartData/registration.js';
+import { safeErrorText } from '../chartData/dbWriter.js';
 import { isMissingTable, parseKey } from '../chartData/store.js';
 import { chartDataDeps } from '../chartData/tool.js';
 import { ACTIVATION_YEARS_AHEAD } from '../digest/activation.js';
 import { annualSetKeys } from '../digest/annualSet.js';
 import { parseApplicability } from '../self/clock.js';
-import { buildManifest, gapsOf, verdictOf, type ActivationSpan, type Gap, type ItemState, type ManifestInput, type ManifestItem, type StoredStatusRow, type Verdict } from './manifest.js';
-import { STAGE_LINES, type PipelineStage, type PipelineView } from './types.js';
+import { buildManifest, gapsOf, registrationRowsVerdict, verdictOf, type ActivationSpan, type Gap, type ItemState, type ManifestInput, type ManifestItem, type StoredStatusRow, type Verdict } from './manifest.js';
+import { isSyncRetrying, STAGE_LINES, withInactive, type PipelineStage, type PipelineView } from './types.js';
 import type { PrepJobCounts } from '../prep/queue.js';
 
 export interface PipelineContext {
@@ -36,6 +37,8 @@ export interface PipelineContext {
   prep?: boolean;
   /** READING_PREP=1: the chart's preparation jobs (src/reading/prep/queue.ts); `ready` when every one is settled */
   prepJobs?: PrepJobCounts | null;
+  /** the account is inactive (`auth.is_active = false`): every sweep skips it, so an unfinished chart is `inactive` */
+  inactive?: boolean;
 }
 
 export interface PipelineStatus {
@@ -51,8 +54,12 @@ export interface PipelineStatus {
 
 const STATES: readonly ItemState[] = ['ok', 'missing', 'fetching', 'waiting', 'retrying', 'gap', 'filling'];
 
-/** The stage, from the items and the chart's own state. */
+/** The stage, from the items and the chart's own state; an inactive account's unfinished chart is `inactive`. */
 export function stageOf(items: readonly ManifestItem[], c: PipelineContext): PipelineStage {
+  return withInactive(activeStageOf(items, c), c.inactive);
+}
+
+function activeStageOf(items: readonly ManifestItem[], c: PipelineContext): PipelineStage {
   const req = items.filter((x) => x.required);
   if (!c.anyRows && !c.leaseHeld) return c.syncFailed ? 'blocked' : 'registered';
   if (req.some((x) => x.state === 'missing' || x.state === 'fetching')) return c.syncFailed && !c.leaseHeld ? 'blocked' : 'pulling';
@@ -125,9 +132,9 @@ async function defaultClockSet(prisma: PrismaClient, kundliId: string): Promise<
 
 /** Everything the manifest reads, from the stored rows. Null when the chart does not exist. Throws on a failed read. */
 export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, now: Date, deps: PipelineLoadDeps = {}): Promise<{ input: ManifestInput; context: PipelineContext } | null> {
-  const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { digest_status: true, queue_started_at: true, last_sync_error: true } });
+  const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { user_id: true, digest_status: true, queue_started_at: true, last_sync_error: true } });
   if (!kundli) return null;
-  const [plan, rows, failed, appRow] = await Promise.all([
+  const [plan, rows, failed, appRow, account] = await Promise.all([
     deps.plan ? deps.plan() : loadRegistrationPlan(chartDataDeps(prisma), now.getTime()),
     prisma.kundliData.findMany({
       where: { kundli_id: kundliId, ayanamsa },
@@ -136,6 +143,15 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
     // the failure count lives in the (sealed) error of failed rows only
     prisma.kundliData.findMany({ where: { kundli_id: kundliId, ayanamsa, status: 'failed' }, select: { data_type: true, variant: true, error: true } }),
     prisma.kundliData.findFirst({ where: { kundli_id: kundliId, data_type: 'dasha.applicable', variant: '', ayanamsa, status: 'ready' }, select: { payload: true } }),
+    // doc 14 §3: the sweeps skip inactive accounts; the status says so instead of `pulling`. An account that cannot be
+    // read counts as active (today's stages).
+    (async () => {
+      try {
+        return await prisma.auth.findUnique({ where: { id: kundli.user_id }, select: { is_active: true } });
+      } catch {
+        return null;
+      }
+    })(),
   ]);
   const errors = new Map(failed.map((r) => [`${r.data_type}|${r.variant}`, r.error]));
   const stored: StoredStatusRow[] = rows.map((r) => ({
@@ -179,10 +195,27 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
       digestStatus: kundli.digest_status,
       leaseHeld: leaseAt != null && now.getTime() - leaseAt <= getKundliSyncLeaseMs(),
       anyRows: rows.length > 0,
-      syncFailed: Boolean(kundli.last_sync_error),
+      // a pull the worker is still retrying (doc 14 §3) is not a failure yet: the chart stays `pulling`
+      syncFailed: Boolean(kundli.last_sync_error) && !isSyncRetrying(kundli.last_sync_error),
       prep: isReadingPrepEnabled(),
+      inactive: account?.is_active === false,
     },
   };
+}
+
+/**
+ * The verdict of the chart's registration rows (manifest kinds `row` and `applicable`) from the stored rows: the digest
+ * is queued only when it is `complete` or `complete_with_gaps` (doc 14 §3), never because a pull reported nothing left.
+ * Never throws: null when the chart is gone or a read failed (the caller then does not queue).
+ */
+export async function loadRegistrationRowsVerdict(prisma: PrismaClient, kundliId: string, now: Date = new Date(), deps: PipelineLoadDeps = {}): Promise<Verdict | null> {
+  try {
+    const loaded = await loadPipelineInput(prisma, kundliId, now, deps);
+    return loaded ? registrationRowsVerdict(buildManifest(loaded.input)) : null;
+  } catch (e) {
+    queueLogError({ event: 'kundli_rows_verdict_failed', kundli_id: kundliId, error: safeErrorText(e, 200) });
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

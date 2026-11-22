@@ -9,7 +9,6 @@ import {
   getKundliQueueRowStaggerMs,
   getKundliSyncLeaseMs,
 } from '../config/env.js';
-import { ensureGeminiCacheForUser } from './geminiCacheService.js';
 import { readingBuildFactsEnabled } from '../reading/config.js';
 import { buildFactsForKundli, scheduleFactsBuild } from '../reading/data/factsBuilder.js';
 import { markDigestInputsChanged } from '../reading/digest/status.js';
@@ -17,6 +16,10 @@ import { queueDigestBuild } from '../reading/digest/event.js';
 import { queueLog, queueLogError } from '../lib/queueLogger.js';
 import { chartDataDeps } from '../reading/chartData/tool.js';
 import { fetchRegistrationItemsUntil, firstTierReady, loadRegistrationPlan, type RegistrationPlan } from '../reading/chartData/registration.js';
+import { safeErrorText } from '../reading/chartData/dbWriter.js';
+import { loadRegistrationRowsVerdict } from '../reading/pipeline/status.js';
+import { SYNC_RETRYING_PREFIX } from '../reading/pipeline/types.js';
+import type { Verdict } from '../reading/pipeline/manifest.js';
 import type { ChartDataType } from '../reading/chartData/catalog.js';
 import type { ChartItem, EnsureDeps, EnsureOptions } from '../reading/chartData/store.js';
 
@@ -190,10 +193,11 @@ async function pullRest(
   startAll: number,
   gateMs: number,
   deadline: number
-): Promise<{ more: boolean; fetched: number }> {
+): Promise<RestPullResult> {
   if (restPullInFlight.has(kundliId)) {
     queueLog({ event: 'kundli_full_pull_already_running', user_id: userId, kundli_id: kundliId });
-    return { more: false, fetched: 0 };
+    // the run already going owns the rest and the digest queue: this one queues nothing
+    return { more: false, fetched: 0, inFlight: true };
   }
   restPullInFlight.add(kundliId);
   let restItems: Record<string, ChartItem> = {};
@@ -202,7 +206,9 @@ async function pullRest(
   try {
     ({ items: restItems, remaining } = await fetchRegistrationItemsUntil(chartDeps, kundliId, plan.rest, deadline, opts));
   } catch (err) {
-    error = (err as Error).message?.slice(0, 500) ?? String(err);
+    // doc 14 §3: a thrown pull is NOT "nothing left". The caller records it and the worker re-invokes itself. The raw
+    // text of a database error can name the host, so a passing one is logged by its class only.
+    error = safeErrorText(err, 500);
     queueLogError({ event: 'kundli_full_pull_failed', user_id: userId, kundli_id: kundliId, error });
   } finally {
     restPullInFlight.delete(kundliId);
@@ -231,7 +237,19 @@ async function pullRest(
     wall_ms: wallMs,
     ...(error ? { error } : {}),
   });
-  return { more: remaining.length > 0, fetched: count((i) => i.source === 'radha') };
+  return { more: remaining.length > 0, fetched: count((i) => i.source === 'radha'), ...(error ? { error } : {}) };
+}
+
+/** What the rest of the pull did: types left for a later run (`more`), engine rows stored, and the error that stopped it. */
+export interface RestPullResult {
+  /** the deadline stopped it with types not started */
+  more: boolean;
+  /** rows the engine returned in this run */
+  fetched: number;
+  /** the pull threw: rows after the failure were not asked; never "nothing left" */
+  error?: string;
+  /** another run in this process owns the rest pull */
+  inFlight?: boolean;
 }
 
 /**
@@ -270,6 +288,11 @@ export async function processKundliSyncQueue(prisma: PrismaClient, deps: KundliQ
 /** Test seam: chart-data repo and Radha fetcher. Production uses Prisma and the throttled Radha client. */
 export interface KundliQueueDeps {
   chart?: EnsureDeps;
+  /**
+   * The verdict of the chart's registration rows (doc 14 §3): the digest is queued only when it is `complete` or
+   * `complete_with_gaps`. Default loadRegistrationRowsVerdict; null (a failed read) never queues.
+   */
+  rowsVerdict?: (prisma: PrismaClient, kundliId: string) => Promise<Verdict | null>;
 }
 
 export type KundliRowWithUser = Prisma.KundliGetPayload<{ include: { user: true } }>;
@@ -289,11 +312,14 @@ export interface RowRunResult {
   gateComplete: boolean;
   /** The deadline stopped the run with items not started: the caller should continue in a new invocation */
   more: boolean;
+  /**
+   * The engine pull threw (gate or rest; doc 14 §3). Not "nothing left": the worker re-invokes itself with a back-off.
+   * Safe text (a database error is named by its class).
+   */
+  pullError?: string;
 }
 
 const FACTS_RETRY_DELAY_MS = 5_000;
-/** The prompt cache is a speed-up, so a worker run waits for it only this long before moving on to the rest. */
-const GEMINI_CACHE_WAIT_MS = 10_000;
 
 /** In a worker run the dossier lands before chat opens. Its failure never blocks chat: the sweep tries again. */
 async function buildFactsBeforeChat(prisma: PrismaClient, kundliId: string): Promise<void> {
@@ -307,12 +333,6 @@ async function buildFactsBeforeChat(prisma: PrismaClient, kundliId: string): Pro
   } catch (err) {
     queueLogError({ event: 'chart_build', kundli_id: kundliId, phase: 'facts', status: 'failed', error: (err as Error).message?.slice(0, 300) });
   }
-}
-
-async function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
-  clearTimeout(timer);
 }
 
 /** Runs one kundli row: gate, dossier, completion, then the rest. Exported for the background worker (kundliSyncWorker.ts). */
@@ -487,13 +507,9 @@ export async function processOneKundliRow(prisma: PrismaClient, row: KundliRowWi
           queue_completed_at: new Date(),
         },
       });
-      if (!wasCompleted) {
-        const cache = ensureGeminiCacheForUser(prisma, userId).catch((err) => {
-          console.error('ensureGeminiCacheForUser after kundli complete failed:', (err as Error).message);
-        });
-        if (inWorker) await settledWithin(cache, GEMINI_CACHE_WAIT_MS);
-        else if (readingBuildFactsEnabled()) scheduleFactsBuild(prisma, kundliId);
-      }
+      // No Gemini cache at chart completion (Sachin, 2026-11-22; docs/gemini-cache/README.md): a cache is made only for
+      // the post-registration preparation run, a card reading or a chat answer, never because a chart finished.
+      if (!wasCompleted && !inWorker && readingBuildFactsEnabled()) scheduleFactsBuild(prisma, kundliId);
 
       // Chat is open; pull everything else Radha serves. A failure here is logged, never undoes the completion: rows
       // that did not land stay missing/failed and the next run (worker re-invoke, sweep or login) resumes from them.
@@ -501,12 +517,27 @@ export async function processOneKundliRow(prisma: PrismaClient, row: KundliRowWi
       const rest = await pullRest(chartDeps, userId, kundliId, plan, gateItems, fetchOpts, startAll, gateMs, deadline);
       // the registration pull stored new engine rows: the digest is behind them (ready -> stale, failed -> pending; a new
       // kundli is pending already), and the digest sweep rebuilds it (docs/reading-engine/53 §4.1 Status)
-      if (rest.fetched > 0) await markDigestInputsChanged(prisma, kundliId);
-      // start the digest now rather than at the next sweep (docs/reading-engine/53 §4.1): only once the pull is done, so
-      // the build reads every row; queueDigestBuild self-invokes on Lambda and never throws
-      if (!rest.more) {
-        const d = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { digest_status: true } }).catch(() => null);
-        if (d && d.digest_status !== 'ready' && d.digest_status !== 'building') await queueDigestBuild(prisma, kundliId).catch(() => undefined);
+      if (rest.fetched > 0) await markDigestInputsChanged(prisma, kundliId).catch(() => undefined);
+      if (rest.error) {
+        // doc 14 §3: the error is recorded and the chart stays `pulling` (the prefix tells the status it is being
+        // retried); the worker re-invokes itself with a back-off. No digest from a partial set.
+        await prisma.kundli
+          .update({ where: { id: kundliId }, data: { last_sync_error: `${SYNC_RETRYING_PREFIX}${rest.error}`.slice(0, 600) } })
+          .catch(() => undefined);
+        return { gateComplete: true, more: false, pullError: rest.error };
+      }
+      // start the digest now rather than at the next sweep (docs/reading-engine/53 §4.1), and only when the manifest says
+      // every REQUIRED registration row is present (doc 14 §3), not because the pull reported nothing left: a required
+      // row that failed waits for its retry (the sweep asks it again 1, 5, 15 minutes on) and the run that lands it
+      // queues the digest. queueDigestBuild self-invokes on Lambda and never throws.
+      if (!rest.more && !rest.inFlight) {
+        const verdict = await (deps.rowsVerdict ?? defaultRowsVerdict)(prisma, kundliId).catch(() => null);
+        if (verdict === 'complete' || verdict === 'complete_with_gaps') {
+          const d = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { digest_status: true } }).catch(() => null);
+          if (d && d.digest_status !== 'ready' && d.digest_status !== 'building') await queueDigestBuild(prisma, kundliId).catch(() => undefined);
+        } else {
+          queueLog({ event: 'kundli_digest_waiting', kundli_id: kundliId, rows_verdict: verdict ?? 'unknown' });
+        }
       }
       return { gateComplete: true, more: rest.more };
     } else {
@@ -530,7 +561,8 @@ export async function processOneKundliRow(prisma: PrismaClient, row: KundliRowWi
       return { gateComplete: false, more: gateRemaining.length > 0 };
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    // doc 14 §3: the worker re-invokes itself for this too (pullError); the stored and logged text is safe
+    const msg = safeErrorText(err, 500);
     queueLogError({
       event: 'kundli_queue_row_processing_failed',
       kundli_id: kundliId,
@@ -551,9 +583,11 @@ export async function processOneKundliRow(prisma: PrismaClient, row: KundliRowWi
         event: 'kundli_queue_revert_to_pending_failed',
         kundli_id: kundliId,
         user_id: userId,
-        error: (revertErr as Error).message,
+        error: safeErrorText(revertErr),
       });
     }
-    return none;
+    return { ...none, pullError: msg };
   }
 }
+
+const defaultRowsVerdict = (prisma: PrismaClient, kundliId: string) => loadRegistrationRowsVerdict(prisma, kundliId);

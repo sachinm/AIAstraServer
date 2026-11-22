@@ -8,7 +8,6 @@ import { deleteUserCaches } from '../reading/llm/promptCache.js';
 import { buildPlaceOfBirth, normalizeGender, normalizeLanguage, validateCompleteProfile } from '../lib/profileValidators.js';
 import { enqueueKundliSync } from './kundliQueueService.js';
 import { scheduleKundliSync } from './kundliSyncWorker.js';
-import { ensureGeminiCacheForUser } from './geminiCacheService.js';
 
 export type CompleteProfileResult =
   | { success: true; message: string; referral_code: string }
@@ -102,9 +101,7 @@ export async function completeProfile(
   });
   // background pull in its own Lambda invocation (docs/reading-engine/31); in-process when not on Lambda
   await scheduleKundliSync(kundliId, { prisma: db });
-  ensureGeminiCacheForUser(db, userId).catch((err) => {
-    console.error('ensureGeminiCacheForUser after completeProfile failed:', (err as Error).message);
-  });
+  // no Gemini cache at profile save (docs/gemini-cache/README.md): chat makes its own when a question is asked
 
   return { success: true, message: 'Profile saved. Your chart is being prepared.', referral_code: referralCode };
 }

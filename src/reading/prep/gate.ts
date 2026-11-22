@@ -26,7 +26,7 @@ import { getKundliSyncLeaseMs, getReadingGateFallbackMin, isReadingPrepEnabled }
 import { queueLogError } from '../../lib/queueLogger.js';
 import { chartStatusFrom, type ChartBuildStatus } from '../../services/chartStatusService.js';
 import { readPipelineRow, pipelineView, type PipelineRow } from '../pipeline/status.js';
-import type { PipelineStage, PipelineView } from '../pipeline/types.js';
+import { withInactive, type PipelineStage, type PipelineView } from '../pipeline/types.js';
 import { readRunningBuild } from '../self/buildEvent.js';
 import { countJobs, isSettled, readPrepJobs, type PrepJobRow } from './queue.js';
 
@@ -58,6 +58,8 @@ export interface GateFacts {
   anyRows: boolean;
   /** when the digest was last built (READING_PREP=1: a chart with no jobs yet is locked this long after it) */
   digestBuiltAt?: Date | null;
+  /** the account is inactive (`auth.is_active = false`): every sweep skips it, so an unfinished chart shows `inactive` */
+  inactive?: boolean;
 }
 
 /** PURE. The first-version rule: whether a reading may start, and why not. */
@@ -73,6 +75,10 @@ export function gateRule(f: GateFacts): { locked: boolean; reason: PipelineView[
 
 /** The stage when no status row is stored (M56 not applied, or no run since it was): from the chart status and the digest. */
 export function fallbackStage(f: GateFacts): PipelineStage {
+  return withInactive(activeFallbackStage(f), f.inactive);
+}
+
+function activeFallbackStage(f: GateFacts): PipelineStage {
   if (f.chartStatus === 'failed') return 'blocked';
   if (f.chartStatus === 'pending') return f.anyRows ? 'pulling' : 'registered';
   if (f.chartStatus === 'building') return 'pulling';
@@ -90,7 +96,8 @@ export function gateView(f: GateFacts, row: PipelineRow | null): PipelineView {
   const lock = gateRule(f);
   // a row from before the chart changed (a rebuild, a new pull) may still say ready: the live facts win
   const useRow = row && !(lock.locked && lock.reason === 'chart' && row.stage === 'ready');
-  return useRow ? pipelineView(row.stage, row.done, row.total, lock) : pipelineView(fallbackStage(f), row?.done ?? 0, row?.total ?? 0, lock);
+  // a row stored before the account was made inactive may still say `pulling`: the live account wins
+  return useRow ? pipelineView(withInactive(row.stage, f.inactive), row.done, row.total, lock) : pipelineView(fallbackStage(f), row?.done ?? 0, row?.total ?? 0, lock);
 }
 
 const OPEN: PipelineView = pipelineView('ready', 0, 0, { locked: false, reason: null });
@@ -133,7 +140,7 @@ export async function readGateFacts(prisma: PrismaClient, kundliId: string, now:
   const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { user_id: true, digest_status: true, digest_built_at: true, queue_started_at: true, last_sync_error: true } });
   if (!kundli) return null;
   const [auth, rowCount, running, row] = await Promise.all([
-    prisma.auth.findUnique({ where: { id: kundli.user_id }, select: { profile_complete: true, kundli_added: true } }),
+    prisma.auth.findUnique({ where: { id: kundli.user_id }, select: { profile_complete: true, kundli_added: true, is_active: true } }),
     prisma.kundliData.count({ where: { kundli_id: kundliId } }),
     (deps.runningBuild ?? readRunningBuild)(prisma, kundliId, now),
     (deps.readRow ?? readPipelineRow)(prisma, kundliId),
@@ -153,7 +160,7 @@ export async function readGateFacts(prisma: PrismaClient, kundliId: string, now:
     restTotal: 0,
     readingEngine: true,
   });
-  return { facts: { chartStatus: chart.status, digestStatus: kundli.digest_status, runningBuild: Boolean(running), anyRows: rowCount > 0, digestBuiltAt: kundli.digest_built_at ?? null }, row };
+  return { facts: { chartStatus: chart.status, digestStatus: kundli.digest_status, runningBuild: Boolean(running), anyRows: rowCount > 0, digestBuiltAt: kundli.digest_built_at ?? null, inactive: auth?.is_active === false }, row };
 }
 
 /** Whether a reading may start for this chart now, as the view served to the person. Never throws. */
@@ -169,7 +176,7 @@ export async function readingGate(prisma: PrismaClient, kundliId: string, deps: 
       });
       if (jobs) {
         const r = prepGateRule(read.facts, { jobs, now, fallbackMin: deps.fallbackMin ?? getReadingGateFallbackMin(), ...(deps.dashboard ? { dashboard: deps.dashboard } : {}) });
-        return pipelineView(r.stage, r.done, r.total, r.lock);
+        return pipelineView(withInactive(r.stage, read.facts.inactive), r.done, r.total, r.lock);
       }
     }
     return gateView(read.facts, read.row);

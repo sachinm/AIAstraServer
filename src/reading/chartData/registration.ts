@@ -8,9 +8,15 @@
  * - Order: `first` tier, then `registration`, then everything else, each by `sort_order`.
  * - The gate is the leading part of that list up to the last item the completion rule needs (served first-tier types and
  *   the types behind the ten legacy `kundlis` columns). The queue opens chat after the gate and pulls the rest after it.
+ * - The rest starts with the types the manifest requires (`isRequiredRegistrationType`: `dasha.applicable`, the year
+ *   chart pointer, every row of the required dasha systems, their `.l3` level-3 rows included), then the others in the
+ *   same order. On the 2026-11-22 test chart every served type was selected (195), but the rest pull died part-way and
+ *   the required level-3 rows sat at the end of an `on_demand` tail, so they were never asked (doc 14 §1).
  * - Items already `ready` (and not stale) are read, not fetched, so a later run resumes where an earlier one stopped.
  * Nothing here computes astrology.
  */
+import { getPipelineRequiredDashas } from '../../config/env.js';
+import { isRequiredRegistrationType } from '../pipeline/manifest.js';
 import { PAST_READING_ANNUAL_TYPES, PAST_READING_NATAL_TYPES, type ChartDataType, type FetchTier } from './catalog.js';
 import { ensureAnnualCurrent, ensureChartData, loadMergedChartTypes, type ChartItem, type EnsureDeps, type EnsureOptions } from './store.js';
 
@@ -42,23 +48,34 @@ export interface RegistrationPlan extends RegistrationSet {
   firstTier: ChartDataType[];
 }
 
-export function registrationPlan(types: readonly ChartDataType[]): RegistrationPlan {
+/**
+ * `requiredDashas`: the dasha systems the manifest requires (default PIPELINE_REQUIRED_DASHAS, as the manifest reads it);
+ * their rows lead the rest. The gate is never reordered (the chart status counts it as the leading part of the list).
+ */
+export function registrationPlan(types: readonly ChartDataType[], requiredDashas: readonly string[] = getPipelineRequiredDashas()): RegistrationPlan {
   const set = registrationSet(types);
   const needed = (t: ChartDataType) => t.tier === 'first' || Boolean(t.legacyColumn);
   let last = -1;
   set.requested.forEach((t, i) => {
     if (needed(t)) last = i;
   });
+  const gate = set.requested.slice(0, last + 1);
+  const gateIds = new Set(gate.map((t) => t.id));
+  const dashas = new Set(requiredDashas);
+  const tail = set.requested.slice(last + 1);
+  const isReq = (t: ChartDataType) => isRequiredRegistrationType(t.id, gateIds, dashas);
+  const rest = [...tail.filter(isReq), ...tail.filter((t) => !isReq(t))];
   return {
-    ...set,
-    gate: set.requested.slice(0, last + 1),
-    rest: set.requested.slice(last + 1),
+    requested: [...gate, ...rest],
+    skipped: set.skipped,
+    gate,
+    rest,
     firstTier: set.requested.filter((t) => t.tier === 'first'),
   };
 }
 
-export async function loadRegistrationPlan(deps: EnsureDeps, now: number = Date.now()): Promise<RegistrationPlan> {
-  return registrationPlan(await loadMergedChartTypes(deps.repo, now));
+export async function loadRegistrationPlan(deps: EnsureDeps, now: number = Date.now(), requiredDashas: readonly string[] = getPipelineRequiredDashas()): Promise<RegistrationPlan> {
+  return registrationPlan(await loadMergedChartTypes(deps.repo, now), requiredDashas);
 }
 
 /** True when every served first-tier type is `ready` (vacuously true when there are none) */
