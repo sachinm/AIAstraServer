@@ -26,6 +26,10 @@ Read and follow `AGENTS.md`. It holds the rules for every agent in this repo. Th
   astrological reading; a limit continues or queues, never cuts. See "Reading depth is a release gate" in `AGENTS.md`
   and §5 of `SOUL.md`.
 - **Kill any local server you started** (Node or otherwise) as soon as the work that needed it is done.
+- **Gemini caches live for one request, 45 minutes at most.** Made only for the post-registration sub-agent run, a
+  dashboard's card reading (Oracle and Personalizer) and a chat answer, never at sign-up, login or chart completion;
+  every cache id goes into `llm_cache_entries` with `expire_by = created_at + 45 min`, is deleted as soon as its request
+  is done, and a 5-minute sweep deletes anything overdue. See `docs/gemini-cache/README.md` and `AGENTS.md`.
 - **Plans cover the whole thing before code.** Any plan goes under `docs/` and follows "How a plan is written" in
   `AGENTS.md`: start (facts checked), end goal, deliverable, exactly how backend / API / frontend / UI-UX work when done,
   architecture, ingredients, numbered action steps in sequence, development phases, one recommendation. Not a list of

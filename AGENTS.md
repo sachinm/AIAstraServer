@@ -165,9 +165,25 @@ Modus operandi for dashboard changes (Self, Love, Work, Today, Lucky times) and 
 2. **Code first, model second.** Code first builds ledgers from engine rows + reviewed word tables (what the chart promises/threatens — gift, knot, grace + source row — and what is live now with dates from engine windows). Models reason over ledgers and briefs, confirm/reject with evidence, add counsel/patterns, and never recompute dates or derive astrology in Node.
 3. **Types first, then registration.** Export sub-technique and agent `Input`/`Output` types from the board's `types.ts` before use, with a validator (Zod or `responseSchema`), an `AGENTS` row (`src/agents/registry.ts`), a `TECHNIQUES` row (`src/techniques/catalog.ts`) with `selectors` + `contract` (checked by `tests/unit/techniques/contracts.test.ts`), and count/id/tone/score-only summaries. Plans adding an agent list its types in deliverables.
 4. **Every agent has a slice and cache plan.** Build agent inputs from build context (never DB) as a stable prefix (`>= 1,024` tokens, padded from allowed rows if short) + variable suffix; register in `SUBAGENT_DIGEST_SPECS` (`src/reading/oracle/digestSlices.ts`) and `src/techniques/subagentCachePlan.ts` with `cachePrefix: true`, `cacheOwner: { userId, kundliId }` and stable prefix in `parts[0]`. Warm all prefixes in parallel before the first call (`READING_EXPLICIT_CACHE=1`); Lab displays cached vs total tokens.
-5. **Every cache region is in the ledger for 45-min cleanup.** Every explicit cache region requires an `llm_cache_entries` row (`name`, `provider`, `user_id`, `kundli_id`, `prefix_hash`, `model`, `created_at`, `last_used_at`, `expires_at`); reusable outputs go to `reading_findings_cache` or `technique_outputs`. Consumers call `informIndividualCacheUsed({ userId, kundliId })` (`src/reading/llm/cacheSweep.ts`), and `recycleIndividualCaches` deletes used regions after `READING_CACHE_RECYCLE_MINUTES` (45); `runScheduledSweep` is the safety net. Unregistered regions are merge-blocking defects.
+5. **Every cache region is in the ledger for 45-min cleanup.** Every explicit cache region requires an `llm_cache_entries` row (`name`, `provider`, `user_id`, `kundli_id`, `prefix_hash`, `model`, `created_at`, `last_used_at`, `expires_at`); reusable outputs go to `reading_findings_cache` or `technique_outputs`. Consumers call `informIndividualCacheUsed({ userId, kundliId })` (`src/reading/llm/cacheSweep.ts`), and `recycleIndividualCaches` deletes used regions after `READING_CACHE_RECYCLE_MINUTES` (45); `runScheduledSweep` is the safety net. Unregistered regions are merge-blocking defects. Since 2026-11-22 the stricter rule of "Gemini caches live for one request, 45 minutes at most" below applies: deleted at the end of the request, never alive past `created_at + 45 min`.
 6. **Budgets are stated and measured.** Plans state, and builds log per agent: wall time, prompt/cached/output tokens and cost. Default targets: code `< 1 s`; a cold board shows its first card within `120 s` and all cards within `180 s`, with stage and card-by-card progress; profile-only rebuild `< 10 s`; reopen makes no model call; warm cached input share `> 70 %`. These targets are met by caching, parallel calls and validity windows, never by reading less (next section). Lab replay gates merge.
 7. **No paid call without a yes.** Phases state key, model, call count and cost, replaying first on stored Lab dossiers (`docs/reading-engine/65 §9`).
+
+## Gemini caches live for one request, 45 minutes at most (Sachin, 2026-11-22)
+
+Full rule and code map: `docs/gemini-cache/README.md`. In short:
+
+1. A Gemini cache is made only for model work that reads the same large input more than once: the post-registration
+   preparation run (the dashboards' sub-agents), a dashboard's card reading (Oracle and Personalizer) and a chat answer
+   when it is asked. Never at sign-up, login, profile save or chart completion.
+2. Every cache's id is written to `llm_cache_entries` the moment it is made, with its request, purpose and
+   `expire_by = created_at + 45 min`. An unlisted cache is a merge-blocking defect.
+3. All of a request's caches are deleted together as soon as the request is done (the Oracle and Personalizer have
+   written the cards; the preparation run or the chat answer has finished), or fails.
+4. 45 minutes is the hard limit: created at Gemini with a lifetime of at most 45 minutes, never extended past
+   `created_at + 45 min`, and a sweep every 5 minutes deletes anything overdue, retrying failed deletes.
+5. Every create, hit, miss, delete and failed delete is logged per model call and shown in the admin Ops section.
+6. Drills never make a real cache.
 
 ## Reading depth is a release gate (Sachin, 2026-11-19)
 
