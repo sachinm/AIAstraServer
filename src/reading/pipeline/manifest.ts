@@ -304,6 +304,15 @@ export function verdictOf(items: readonly ManifestItem[], need?: ItemNeed): Verd
   return mine.some((x) => NAMED.has(x.state)) ? 'complete_with_gaps' : 'complete';
 }
 
+/**
+ * The verdict of the registration rows alone (kinds `row` and `applicable`): what the engine pull must have stored before
+ * the digest is built (doc 14 §3). The digest item and the dasha content checks are left out: they wait for the digest
+ * itself, so the overall verdict can never pass before it is built.
+ */
+export function registrationRowsVerdict(items: readonly ManifestItem[]): Verdict {
+  return verdictOf(items.filter((x) => x.kind === 'row' || x.kind === 'applicable'));
+}
+
 /** The named gaps: every failed, unsupported or holed item, required ones first. */
 export function gapsOf(items: readonly ManifestItem[]): Gap[] {
   return items

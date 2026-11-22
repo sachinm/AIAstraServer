@@ -5,9 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ChartDataType } from '../../../../src/reading/chartData/catalog.js';
-import { buildManifest, dashaHoles, PIPELINE_GIVE_UP_FAILURES, verdictOf, type ActivationSpan, type ManifestInput, type StoredStatusRow } from '../../../../src/reading/pipeline/manifest.js';
+import { buildManifest, dashaHoles, isRequiredRegistrationType, PIPELINE_GIVE_UP_FAILURES, registrationRowsVerdict, verdictOf, type ActivationSpan, type ManifestInput, type StoredStatusRow } from '../../../../src/reading/pipeline/manifest.js';
 import { computePipeline, pipelineView, readPipelineRow, recomputePipeline, writePipelineRow, type PipelineContext } from '../../../../src/reading/pipeline/status.js';
-import { PIPELINE_STAGES, STAGE_LINES } from '../../../../src/reading/pipeline/types.js';
+import { isSyncRetrying, PIPELINE_STAGES, STAGE_LINES, SYNC_RETRYING_PREFIX } from '../../../../src/reading/pipeline/types.js';
 import { parseApplicability } from '../../../../src/reading/self/clock.js';
 
 const NOW = new Date('2026-11-22T10:00:00Z');
@@ -222,5 +222,49 @@ describe('the stored row (M56 may not be applied)', () => {
     expect(written).toHaveLength(1);
     expect(written[0].create).toMatchObject({ kundli_id: 'k1', stage: 'ready', verdict: 'complete_with_gaps' });
     expect(await recomputePipeline({} as any, 'k1', { now: NOW, trigger: 'script' })).toBeNull();
+  });
+});
+
+describe('the registration rows verdict that gates the digest (doc 14 §3)', () => {
+  it('passes before the digest exists when every required row is stored', () => {
+    const items = buildManifest(input({ digestStatus: 'pending', spans: [], levels: new Map() }));
+    // the overall verdict waits for the digest and can never pass first
+    expect(verdictOf(items)).toBe('incomplete');
+    expect(registrationRowsVerdict(items)).toBe('complete');
+  });
+
+  it('is incomplete while a required row is missing (dasha.applicable not pulled yet)', () => {
+    const r = rows().filter((x) => x.dataType !== 'dasha.applicable');
+    expect(registrationRowsVerdict(buildManifest(input({ rows: r, digestStatus: 'pending' })))).toBe('incomplete');
+  });
+
+  it('an optional row that failed is a named gap and does not hold the digest', () => {
+    const r = rows().map((x) => (x.dataType === 'dasha.aayu' ? { ...x, status: 'failed', error: '[failures=1 engine=- digest=d1] boom' } : x));
+    expect(registrationRowsVerdict(buildManifest(input({ rows: r, digestStatus: 'pending' })))).toBe('complete_with_gaps');
+  });
+
+  it('the level-3 row of a required system is required; of another system it is not', () => {
+    const l3 = [t('dasha.vimsottari.l3', { tier: 'on_demand' }), t('dasha.yogini.l3', { tier: 'on_demand' })];
+    const items = buildManifest(input({ requested: [...GATE, ...REST, ...l3], digestStatus: 'pending' }));
+    expect(items.find((x) => x.id === 'dasha.vimsottari.l3')).toMatchObject({ required: true, state: 'missing' });
+    expect(items.find((x) => x.id === 'dasha.yogini.l3')).toMatchObject({ required: false, state: 'missing' });
+    expect(registrationRowsVerdict(items)).toBe('incomplete');
+    expect(isRequiredRegistrationType('dasha.narayana.l3', new Set(), new Set(['narayana']))).toBe(true);
+    expect(isRequiredRegistrationType('annual.tithi_pravesha', new Set(), new Set())).toBe(true);
+    expect(isRequiredRegistrationType('yogas.d9', new Set(), new Set(['vimsottari']))).toBe(false);
+  });
+});
+
+describe('a pull the worker is retrying stays pulling (doc 14 §3)', () => {
+  it('the retrying prefix is recognised; a final error is not', () => {
+    expect(isSyncRetrying(`${SYNC_RETRYING_PREFIX}database db_pool_timeout`)).toBe(true);
+    expect(isSyncRetrying('Pull failed 6 times in a row: database db_unavailable')).toBe(false);
+    expect(isSyncRetrying(null)).toBe(false);
+  });
+
+  it('a required row missing with the lease released: pulling while retried, blocked once the retries are spent', () => {
+    const r = rows().filter((x) => x.dataType !== 'dasha.applicable');
+    expect(computePipeline(input({ rows: r }), ctx({ syncFailed: false })).stage).toBe('pulling');
+    expect(computePipeline(input({ rows: r }), ctx({ syncFailed: true })).stage).toBe('blocked');
   });
 });

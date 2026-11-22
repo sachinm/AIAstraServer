@@ -40,6 +40,18 @@ export const STAGE_LINES: Record<PipelineStage, string> = {
 
 export const PREPARING_ERROR = 'Building your chart data';
 
+/**
+ * The start of `kundlis.last_sync_error` while a failed engine pull is being retried by the worker (doc 14 §3): the
+ * chart stays `pulling`, not `blocked`. Once the retries are spent the error is written without it and the stage is
+ * `blocked` until the sweep's next run.
+ */
+export const SYNC_RETRYING_PREFIX = 'pull retrying: ';
+
+/** True when the stored sync error is a pull the worker is still retrying. */
+export function isSyncRetrying(lastSyncError: string | null | undefined): boolean {
+  return typeof lastSyncError === 'string' && lastSyncError.startsWith(SYNC_RETRYING_PREFIX);
+}
+
 export function preparingRefusal(pipeline: PipelineView): PreparingRefusal {
   return { error: PREPARING_ERROR, code: 'preparing', pipeline };
 }

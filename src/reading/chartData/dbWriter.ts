@@ -72,6 +72,15 @@ export function dbErrorClass(err: unknown): DbErrorClass {
   return 'db_other';
 }
 
+/**
+ * Text of an error that is safe to log or store: a passing database error becomes its class (its raw text can name the
+ * database host), anything else its message, cut to `max` characters.
+ */
+export function safeErrorText(err: unknown, max = 300): string {
+  if (isRetryableDbError(err)) return `database ${dbErrorClass(err)}`;
+  return messageOf(err).slice(0, max);
+}
+
 export interface DbRetryOptions {
   /** waits between tries (default CHART_DATA_DB_RETRY_MS) */
   delaysMs?: readonly number[];

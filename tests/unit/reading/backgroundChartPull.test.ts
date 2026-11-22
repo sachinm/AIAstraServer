@@ -21,6 +21,11 @@ vi.mock('@aws-sdk/client-lambda', () => ({
 vi.mock('../../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: vi.fn(async () => undefined) }));
 const facts = vi.hoisted(() => ({ buildFactsForKundli: vi.fn(async (_prisma: unknown, kundliId: string): Promise<Record<string, unknown>> => ({ status: 'ready', kundliId })) }));
 vi.mock('../../../src/reading/data/factsBuilder.js', () => ({ scheduleFactsBuild: vi.fn(), buildFactsForKundli: facts.buildFactsForKundli }));
+const digest = vi.hoisted(() => ({ queueDigestBuild: vi.fn(async () => 'skipped' as const) }));
+vi.mock('../../../src/reading/digest/event.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/reading/digest/event.js')>()),
+  queueDigestBuild: digest.queueDigestBuild,
+}));
 const queue = vi.hoisted(() => ({ processKundliSyncQueue: vi.fn(async () => undefined) }));
 vi.mock('../../../src/services/kundliQueueService.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/services/kundliQueueService.js')>()),
@@ -31,6 +36,7 @@ import {
   acquireLease,
   findIncompleteKundlis,
   handleKundliSyncEvent,
+  kundliSyncEventPayload,
   parseKundliSyncEvent,
   runKundliSync,
   runKundliSyncSweep,
@@ -38,6 +44,7 @@ import {
   sweepWantList,
 } from '../../../src/services/kundliSyncWorker.js';
 import { ensureGeminiCacheForUser } from '../../../src/services/geminiCacheService.js';
+import { isSyncRetrying } from '../../../src/reading/pipeline/types.js';
 import { BUILTIN_CHART_TYPES, type ChartTypeRow } from '../../../src/reading/chartData/catalog.js';
 import { registrationPlan } from '../../../src/reading/chartData/registration.js';
 import { clearChartDataCaches, type ChartDataRepo, type FetchResult, type RowKey, type StoredRow } from '../../../src/reading/chartData/store.js';
@@ -58,6 +65,7 @@ beforeEach(() => {
   queue.processKundliSyncQueue.mockClear();
   facts.buildFactsForKundli.mockClear();
   vi.mocked(ensureGeminiCacheForUser).mockClear();
+  digest.queueDigestBuild.mockClear();
   clearChartDataCaches();
 });
 
@@ -94,6 +102,17 @@ describe('parseKundliSyncEvent', () => {
     expect(parseKundliSyncEvent(syncEvent("k1'; drop table"))).toBeNull();
     expect(parseKundliSyncEvent(null)).toBeNull();
     expect(parseKundliSyncEvent('x')).toBeNull();
+  });
+
+  it('carries the retry attempt of a failed pull (doc 14 §3), bounded; a first run has none', () => {
+    process.env.KUNDLI_SYNC_EVENT_TOKEN = 'tok';
+    const withAttempt = (attempt: unknown) => ({ source: 'aiastra', 'detail-type': 'kundli-sync', detail: { kundliId: 'k1', token: 'tok', attempt } });
+    expect(parseKundliSyncEvent(withAttempt(2))).toEqual({ kind: 'sync', kundliId: 'k1', attempt: 2 });
+    expect(parseKundliSyncEvent(withAttempt(99))).toEqual({ kind: 'sync', kundliId: 'k1', attempt: 10 });
+    expect(parseKundliSyncEvent(withAttempt(0))).toEqual({ kind: 'sync', kundliId: 'k1' });
+    expect(parseKundliSyncEvent(withAttempt('3'))).toEqual({ kind: 'sync', kundliId: 'k1' });
+    expect(kundliSyncEventPayload('k1', 3)).toEqual({ source: 'aiastra', 'detail-type': 'kundli-sync', detail: { kundliId: 'k1', token: 'tok', attempt: 3 } });
+    expect(parseKundliSyncEvent(kundliSyncEventPayload('k1', 3))).toEqual({ kind: 'sync', kundliId: 'k1', attempt: 3 });
   });
 
   it('checks detail.token against KUNDLI_SYNC_EVENT_TOKEN', () => {
@@ -362,6 +381,85 @@ describe('runKundliSync', () => {
     expect(new Set(calls).size).toBe(14); // nothing fetched twice: the gate and the first two rest items were read
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(ensureGeminiCacheForUser).not.toHaveBeenCalled();
+  });
+
+  it('a thrown rest pull is not "nothing left": recorded, still pulling, re-invoked with attempt 1, no digest', async () => {
+    const kundli = makeKundli();
+    const prisma = fakePrisma(kundli);
+    const { fetcher } = clockedFetcher();
+    const repo = memRepo(kundli, EXTRA);
+    // the claim's write fails (a database error mid-pull); claim, not complete, so no row is left fetching here
+    const claim = repo.claim.bind(repo);
+    repo.claim = async (id, key, params, ay, lease) => {
+      if (key.dataType === 'yogas') throw new Error('upsert failed');
+      return claim(id, key, params, ay, lease);
+    };
+    const invoke = vi.fn(async (_id: string, _attempt?: number) => true);
+    const rowsVerdict = vi.fn(async () => 'complete' as const);
+    const out = await runKundliSync({ prisma, queue: { chart: { repo, fetcher }, rowsVerdict }, maxMs: 12 * 60_000, invoke }, 'k1');
+    expect(out).toMatchObject({ status: 'ran', gateComplete: true, more: false, reinvoked: true, pullFailed: true, attempt: 0 });
+    expect(invoke).toHaveBeenCalledWith('k1', 1);
+    expect(kundli.last_sync_error).toMatch(/^pull retrying: /);
+    expect(isSyncRetrying(kundli.last_sync_error)).toBe(true);
+    expect(kundli.queue_status).toBe('completed'); // chat stays open
+    expect(kundli.queue_started_at).toBeNull(); // lease released for the retry
+    expect(rowsVerdict).not.toHaveBeenCalled();
+    expect(digest.queueDigestBuild).not.toHaveBeenCalled();
+  });
+
+  it('a retried run waits its back-off first; once the retries are spent the error is final and nothing is re-invoked', async () => {
+    process.env.KUNDLI_SYNC_RETRY_MAX = '2';
+    process.env.KUNDLI_SYNC_RETRY_BACKOFF_MS = '1000,2000';
+    try {
+      const kundli = makeKundli();
+      const prisma = fakePrisma(kundli);
+      const { fetcher } = clockedFetcher();
+      const repo = memRepo(kundli, EXTRA);
+      const claim = repo.claim.bind(repo);
+      repo.claim = async (id, key, params, ay, lease) => {
+        if (key.dataType === 'yogas') throw new Error('upsert failed');
+        return claim(id, key, params, ay, lease);
+      };
+      const invoke = vi.fn(async (_id: string, _attempt?: number) => true);
+      const sleep = vi.fn(async (_ms: number) => undefined);
+      const second = await runKundliSync({ prisma, queue: { chart: { repo, fetcher } }, maxMs: 12 * 60_000, invoke, sleep }, 'k1', undefined, 1);
+      expect(sleep).toHaveBeenCalledWith(1000);
+      expect(second).toMatchObject({ pullFailed: true, attempt: 1, reinvoked: true });
+      expect(invoke).toHaveBeenLastCalledWith('k1', 2);
+
+      const third = await runKundliSync({ prisma, queue: { chart: { repo, fetcher } }, maxMs: 12 * 60_000, invoke, sleep }, 'k1', undefined, 2);
+      expect(sleep).toHaveBeenLastCalledWith(2000);
+      expect(third).toMatchObject({ pullFailed: true, attempt: 2, reinvoked: false });
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(kundli.last_sync_error).toMatch(/^Pull failed 3 times in a row: /);
+      expect(isSyncRetrying(kundli.last_sync_error)).toBe(false);
+    } finally {
+      delete process.env.KUNDLI_SYNC_RETRY_MAX;
+      delete process.env.KUNDLI_SYNC_RETRY_BACKOFF_MS;
+    }
+  });
+
+  it('queues the digest only when the required registration rows are present (manifest verdict), not on "nothing left"', async () => {
+    for (const [verdict, queued] of [['incomplete', false], [null, false], ['complete_with_gaps', true], ['complete', true]] as const) {
+      digest.queueDigestBuild.mockClear();
+      const kundli = makeKundli({ digest_status: 'pending' });
+      const prisma = fakePrisma(kundli);
+      const { fetcher } = clockedFetcher();
+      const rowsVerdict = vi.fn(async () => verdict);
+      const out = await runKundliSync({ prisma, queue: { chart: { repo: memRepo(kundli, EXTRA), fetcher }, rowsVerdict }, maxMs: 12 * 60_000, invoke: vi.fn(async () => true) }, 'k1');
+      expect(out).toMatchObject({ status: 'ran', gateComplete: true, more: false });
+      expect(rowsVerdict).toHaveBeenCalledWith(prisma, 'k1');
+      expect(digest.queueDigestBuild.mock.calls.length > 0, String(verdict)).toBe(queued);
+    }
+  });
+
+  it('handleKundliSyncEvent passes the attempt of a retry event to the worker', async () => {
+    const kundli = makeKundli();
+    const prisma = fakePrisma(kundli);
+    const { fetcher } = clockedFetcher();
+    const sleep = vi.fn(async (_ms: number) => undefined);
+    await handleKundliSyncEvent({ kind: 'sync', kundliId: 'k1', attempt: 1 }, { prisma, queue: { chart: { repo: memRepo(kundli, []), fetcher } }, maxMs: 600_000, sleep });
+    expect(sleep).toHaveBeenCalledTimes(1);
   });
 
   it('handleKundliSyncEvent routes a sync event to the worker', async () => {

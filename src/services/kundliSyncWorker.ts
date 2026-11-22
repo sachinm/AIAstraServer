@@ -17,7 +17,16 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
-import { getKundliSyncEventToken, getKundliSyncMaxMs, getKundliSyncSweepBatch, getReadingClocks, getSelfV2PressureMaxAgeDays, isReadingPrepEnabled } from '../config/env.js';
+import {
+  getKundliSyncEventToken,
+  getKundliSyncMaxMs,
+  getKundliSyncRetryBackoffMs,
+  getKundliSyncRetryMax,
+  getKundliSyncSweepBatch,
+  getReadingClocks,
+  getSelfV2PressureMaxAgeDays,
+  isReadingPrepEnabled,
+} from '../config/env.js';
 import { RETRY_DELAYS_MS } from '../reading/pipeline/retry.js';
 import { queueLog, queueLogError } from '../lib/queueLogger.js';
 import { chartDataDeps } from '../reading/chartData/tool.js';
@@ -50,7 +59,14 @@ const FALLBACK_CONCURRENCY = 4;
 const RESUME_COOLDOWN_MS = 60_000;
 const KUNDLI_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 
-export type KundliSyncEvent = { kind: 'sync'; kundliId: string } | { kind: 'sweep' };
+/**
+ * `attempt` (doc 14 §3): how many engine pulls of this kundli failed in a row before this event; the run waits
+ * KUNDLI_SYNC_RETRY_BACKOFF_MS[attempt - 1] before it starts. Absent on a first run.
+ */
+export type KundliSyncEvent = { kind: 'sync'; kundliId: string; attempt?: number } | { kind: 'sweep' };
+
+/** Highest `attempt` an event may carry (KUNDLI_SYNC_RETRY_MAX is clamped to 10). */
+const MAX_EVENT_ATTEMPT = 10;
 
 /**
  * The token is mandatory (docs/privacy/02 B0.2): with KUNDLI_SYNC_EVENT_TOKEN unset no event is accepted, because
@@ -70,20 +86,22 @@ function tokenOk(given: unknown): boolean {
  * matching event whose `detail.token` does not equal KUNDLI_SYNC_EVENT_TOKEN, and for every event when that is unset.
  */
 export function parseKundliSyncEvent(body: unknown): KundliSyncEvent | null {
-  const b = body as { source?: unknown; 'detail-type'?: unknown; detail?: { kundliId?: unknown; task?: unknown; token?: unknown } } | null;
+  const b = body as { source?: unknown; 'detail-type'?: unknown; detail?: { kundliId?: unknown; task?: unknown; token?: unknown; attempt?: unknown } } | null;
   if (!b || typeof b !== 'object' || !b.detail || typeof b.detail !== 'object') return null;
   if (b.source === KUNDLI_SYNC_SOURCE && b['detail-type'] === KUNDLI_SYNC_DETAIL_TYPE) {
     const id = b.detail.kundliId;
     if (typeof id !== 'string' || !KUNDLI_ID_RE.test(id) || !tokenOk(b.detail.token)) return null;
-    return { kind: 'sync', kundliId: id };
+    const a = b.detail.attempt;
+    const attempt = typeof a === 'number' && Number.isInteger(a) && a > 0 ? Math.min(a, MAX_EVENT_ATTEMPT) : 0;
+    return attempt > 0 ? { kind: 'sync', kundliId: id, attempt } : { kind: 'sync', kundliId: id };
   }
   if (b.detail.task === KUNDLI_SYNC_SWEEP_TASK) return tokenOk(b.detail.token) ? { kind: 'sweep' } : null;
   return null;
 }
 
-/** The event this Lambda sends itself for one kundli. */
-export function kundliSyncEventPayload(kundliId: string): Record<string, unknown> {
-  return { source: KUNDLI_SYNC_SOURCE, 'detail-type': KUNDLI_SYNC_DETAIL_TYPE, detail: { kundliId, token: getKundliSyncEventToken() ?? '' } };
+/** The event this Lambda sends itself for one kundli; `attempt` only on a retry after a failed pull. */
+export function kundliSyncEventPayload(kundliId: string, attempt = 0): Record<string, unknown> {
+  return { source: KUNDLI_SYNC_SOURCE, 'detail-type': KUNDLI_SYNC_DETAIL_TYPE, detail: { kundliId, token: getKundliSyncEventToken() ?? '', ...(attempt > 0 ? { attempt } : {}) } };
 }
 
 let lambdaClient: LambdaClient | null = null;
@@ -95,7 +113,7 @@ function client(): LambdaClient {
  * Invoke this same Lambda asynchronously with a kundli-sync event. True when Lambda accepted it (202). False when not on
  * Lambda (no AWS_LAMBDA_FUNCTION_NAME) or the call failed; never throws.
  */
-export async function invokeKundliSyncAsync(kundliId: string): Promise<boolean> {
+export async function invokeKundliSyncAsync(kundliId: string, attempt = 0): Promise<boolean> {
   const functionName = process.env.AWS_LAMBDA_FUNCTION_NAME?.trim();
   if (!functionName) return false;
   // an event without the token would be refused by the worker: take the gate-only fallback instead of losing the build
@@ -105,11 +123,11 @@ export async function invokeKundliSyncAsync(kundliId: string): Promise<boolean> 
   }
   try {
     const out = await client().send(
-      new InvokeCommand({ FunctionName: functionName, InvocationType: 'Event', Payload: Buffer.from(JSON.stringify(kundliSyncEventPayload(kundliId))) }),
+      new InvokeCommand({ FunctionName: functionName, InvocationType: 'Event', Payload: Buffer.from(JSON.stringify(kundliSyncEventPayload(kundliId, attempt))) }),
       { abortSignal: AbortSignal.timeout(INVOKE_TIMEOUT_MS) }
     );
     if (out.StatusCode !== undefined && out.StatusCode !== 202) throw new Error(`unexpected StatusCode ${out.StatusCode}`);
-    queueLog({ event: 'kundli_sync_invoked', kundli_id: kundliId });
+    queueLog({ event: 'kundli_sync_invoked', kundli_id: kundliId, ...(attempt > 0 ? { attempt } : {}) });
     return true;
   } catch (err) {
     queueLogError({ event: 'kundli_sync_invoke_failed', kundli_id: kundliId, error: (err as Error).message?.slice(0, 300) });
@@ -189,8 +207,10 @@ export interface WorkerDeps {
   queue?: KundliQueueDeps;
   now?: () => number;
   maxMs?: number;
-  /** Self re-invoke; default invokeKundliSyncAsync */
-  invoke?: (kundliId: string) => Promise<boolean>;
+  /** Self re-invoke; default invokeKundliSyncAsync. `attempt` is set on a retry after a failed pull. */
+  invoke?: (kundliId: string, attempt?: number) => Promise<boolean>;
+  /** The back-off wait of a retried run (default a timer) */
+  sleep?: (ms: number) => Promise<void>;
   /** The reading clock set's inventories (doc 70 §4.1); default ensurePressureInventories. Never throws. */
   ensurePressure?: (prisma: PrismaClient, kundliId: string, asOf: string) => Promise<unknown>;
   /** The chart's one status, recomputed at the end of every sync and clock run (doc 11 §4.2); default recomputePipeline */
@@ -294,16 +314,36 @@ export async function runClockSetPull(deps: WorkerDeps, kundliId: string): Promi
 
 export type KundliSyncOutcome =
   | { kundliId: string; status: 'skipped'; reason: 'lease held' | 'not found' }
-  | { kundliId: string; status: 'ran'; gateComplete: boolean; more: boolean; reinvoked: boolean }
+  | {
+      kundliId: string;
+      status: 'ran';
+      gateComplete: boolean;
+      more: boolean;
+      reinvoked: boolean;
+      /** the engine pull threw (doc 14 §3): retried by a re-invoke with `attempt + 1`, or left to the sweep once spent */
+      pullFailed?: boolean;
+      attempt?: number;
+    }
   | { kundliId: string; status: 'error'; error: string };
+
+const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * One kundli: lease, gate + rest under the budget (deadline = startedAt + maxMs), release, and when the budget stopped
- * it with items not started, an async self re-invoke for the rest. Never throws.
+ * it with items not started, an async self re-invoke for the rest. When the pull threw (doc 14 §3), the error is
+ * recorded, the chart stays `pulling`, and the worker re-invokes itself with `attempt + 1`; that run waits its back-off
+ * (KUNDLI_SYNC_RETRY_BACKOFF_MS) before it starts. After KUNDLI_SYNC_RETRY_MAX failed pulls in a row the error is
+ * stored as final (stage `blocked`) and the 15-minute sweep tries again. Never throws.
  */
-export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedAt?: number): Promise<KundliSyncOutcome> {
+export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedAt?: number, attempt = 0): Promise<KundliSyncOutcome> {
   const now = deps.now ?? Date.now;
   const maxMs = deps.maxMs ?? getKundliSyncMaxMs();
+  if (attempt > 0) {
+    // the back-off runs here, in the new invocation, so the failed run (and a sweep that ran it) is not held up
+    const wait = getKundliSyncRetryBackoffMs(attempt - 1);
+    queueLog({ event: 'kundli_sync_retry_wait', kundli_id: kundliId, attempt, wait_ms: wait });
+    if (wait > 0) await (deps.sleep ?? sleepMs)(wait);
+  }
   const deadline = (startedAt ?? now()) + maxMs;
   let leaseAt: Date | null = null;
   try {
@@ -318,8 +358,16 @@ export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedA
     const reset = await (deps.resetStuck ?? resetStuckFetching)(deps.prisma, kundliId, now()).catch(() => 0);
     if (reset > 0) queueLog({ event: 'kundli_data_stuck_reset', kundli_id: kundliId, rows: reset });
     const result = await processOneKundliRow(deps.prisma, row, deps.queue ?? {}, { deadline, leaseAt });
+    const retryMax = getKundliSyncRetryMax();
+    const retry = Boolean(result.pullError) && attempt < retryMax;
+    if (result.pullError && !retry) {
+      // retries spent: the error is final (stage `blocked`); the sweep's next run starts the count again
+      await deps.prisma.kundli
+        .update({ where: { id: kundliId }, data: { last_sync_error: `Pull failed ${attempt + 1} times in a row: ${result.pullError}`.slice(0, 600) } })
+        .catch(() => undefined);
+    }
     // doc 70 §4.1 layer 0: the clock set's dated rows, under the lease, only when the chart is complete and time is left
-    if (result.gateComplete && !result.more && deadline - now() >= PRESSURE_PULL_MIN_LEFT_MS) {
+    if (result.gateComplete && !result.more && !result.pullError && deadline - now() >= PRESSURE_PULL_MIN_LEFT_MS) {
       const asOf = new Date(now()).toISOString().slice(0, 10);
       await (deps.ensurePressure ?? defaultEnsurePressure)(deps.prisma, kundliId, asOf).catch((err: Error) =>
         queueLogError({ event: 'kundli_sync_pressure_failed', kundli_id: kundliId, error: err?.message?.slice(0, 300) }),
@@ -329,6 +377,13 @@ export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedA
     leaseAt = null;
     await refreshPipeline(deps, kundliId, 'sync');
     let reinvoked = false;
+    if (result.pullError) {
+      // doc 14 §3: a failed pull is never "nothing left"; the next attempt waits its back-off in its own invocation
+      if (retry) reinvoked = await (deps.invoke ?? invokeKundliSyncAsync)(kundliId, attempt + 1);
+      // not re-invoked (off Lambda, the call failed, or the retries are spent): the sweep picks the kundli up again
+      queueLogError({ event: 'kundli_sync_pull_failed', kundli_id: kundliId, attempt, retry, reinvoked, retry_max: retryMax, error: result.pullError.slice(0, 300) });
+      return { kundliId, status: 'ran', gateComplete: result.gateComplete, more: result.more, reinvoked, pullFailed: true, attempt };
+    }
     if (result.more) {
       reinvoked = await (deps.invoke ?? invokeKundliSyncAsync)(kundliId);
       // not re-invoked (off Lambda or the call failed): the sweep picks the kundli up again
@@ -498,5 +553,5 @@ export async function runKundliSyncSweep(
 
 /** POST /events entry: runs the event to the end (the invocation lives until the response is sent). */
 export async function handleKundliSyncEvent(event: KundliSyncEvent, deps: WorkerDeps): Promise<KundliSyncOutcome | SweepResult> {
-  return event.kind === 'sync' ? runKundliSync(deps, event.kundliId) : runKundliSyncSweep(deps);
+  return event.kind === 'sync' ? runKundliSync(deps, event.kundliId, undefined, event.attempt ?? 0) : runKundliSyncSweep(deps);
 }
