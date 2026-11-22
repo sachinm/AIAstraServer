@@ -4472,3 +4472,17 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
 - **P3 · open · The phase 2 tests are written and not run** (owner's instruction for this cycle):
   `tests/unit/reading/prep/{order,queue,store,processors,gatePrep,imports,dispatch}.test.ts` and the two new
   `rawSqlAllowList` entries. Done: `npx vitest run tests/unit/reading/prep tests/unit/rawSqlAllowList.test.ts` passes.
+
+## Filed 2026-11-22 by the dev session: shared sky by place vs by timezone (Sachin asked to confirm the logic)
+
+- **P1 · open · Lucky Times serves one reference city per timezone** (`LUCKY_REFERENCE_PLACES`, `src/config/env.ts:609-615`:
+  Pune for all of IST, New York for all of US Eastern, and so on). That is sound for what depends only on the instant
+  and the local date (planet longitudes, sign stays, stations, lunations, eclipses, the date boundary). It is **not**
+  sound for what depends on sunrise, sunset or the local horizon: the weekday lord and hora (they change at sunrise),
+  Rahu kaal, Gulika, Yamaganda, Abhijit, the muhurta windows, the tithi and nakshatra "at sunrise", and any transit
+  lagna. Across one timezone sunrise differs by up to about an hour (IST: Kolkata vs Mumbai about 60 min; US Eastern:
+  Boston vs Detroit about 40 min). A person in Kolkata reading Pune's Rahu kaal is shown the wrong window.
+  Done: sunrise-based day tables keyed by the person's place (`day_tables` is already keyed by place, two-decimal
+  coordinates; snap to the nearest stored city within a set distance, e.g. 50 km, instead of the timezone); the
+  instant-only sky stays shared worldwide by instant (`transit_instants`, `transit_range_skies`); the person's houses
+  stay the engine's per-kundli overlay (`kundli_transit_overlays`).
