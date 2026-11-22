@@ -149,6 +149,9 @@ model Kundli {
   boardLayouts       BoardLayout[]
   slices             KundliSlice[]
   pipeline           KundliPipeline?
+  prepJobs           ReadingPrepJob[]
+  prepared           ReadingPrepared[]
+  prepLease          ReadingPrepLease?
 
   @@map("kundlis")
 }
@@ -1642,9 +1645,12 @@ model KundliSlice {
   sources    Json     @default("[]")
   hash       String
   built_at   DateTime @default(now()) @map("built_at") @db.Timestamptz(6)
+  /// M57 (docs/techniques/11 §4.5): the scope the slice was cut for: chart | board:<id> | lens:<id>; null = the live path
+  scope_key  String?  @map("scope_key")
   kundli     Kundli   @relation(fields: [kundli_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "kundli_slices_kundli_fkey")
 
   @@unique([kundli_id, slice_id], name: "kundli_slice_key", map: "kundli_slices_kundli_slice_key")
+  @@index([kundli_id, scope_key], map: "idx_kundli_slices_scope")
   @@map("kundli_slices")
 }
 
@@ -1731,4 +1737,84 @@ model KundliPipeline {
 
   @@index([stage], map: "idx_kundli_pipeline_stage")
   @@map("kundli_pipeline")
+}
+
+/// M57 (docs/techniques/11 rev 4 §4.3): the preparation queue, one row per chart × dashboard × pass. Claimed in one
+/// statement (src/reading/prep/queue.ts). Plain: status, counts, times, the requirement list (unit ids, where, dates) and a
+/// short error; no engine value.
+model ReadingPrepJob {
+  id           String    @id @default(dbgenerated("(uuid_generate_v4())::text"))
+  kundli_id    String    @map("kundli_id")
+  dashboard    String
+  pass         String    @default("pass1")
+  seq          Int
+  priority     Int       @default(100)
+  /// waiting_data | queued | running | done | failed | skipped
+  status       String
+  attempts     Int       @default(0)
+  lease_until  DateTime? @map("lease_until") @db.Timestamptz(6)
+  claimed_by   String?   @map("claimed_by")
+  started_at   DateTime? @map("started_at") @db.Timestamptz(6)
+  finished_at  DateTime? @map("finished_at") @db.Timestamptz(6)
+  /// the first time the job reached done, skipped or failed (a retry of a failed job does not re-lock the gate)
+  settled_at   DateTime? @map("settled_at") @db.Timestamptz(6)
+  calls        Int       @default(0)
+  cost_usd     Float     @default(0) @map("cost_usd")
+  error        String?
+  /// [{ unit, scope, scopeKey, state, id, where, madeAt, validFrom, validTo, note }]
+  requirements Json      @default("[]")
+  created_at   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  kundli       Kundli    @relation(fields: [kundli_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "reading_prep_jobs_kundli_fkey")
+
+  @@unique([kundli_id, dashboard, pass], name: "reading_prep_job_key", map: "reading_prep_jobs_key")
+  @@index([status, priority, seq], map: "idx_reading_prep_jobs_claim")
+  @@map("reading_prep_jobs")
+}
+
+/// M57 (docs/techniques/11 rev 4 §4.5): every prepared answer, keyed by its own dates and the hash of what it read.
+/// Never deleted by a digest rebuild; an answer is superseded only by one with the same key and a new input hash.
+model ReadingPrepared {
+  id            String   @id @default(dbgenerated("(uuid_generate_v4())::text"))
+  kundli_id     String   @map("kundli_id")
+  unit          String
+  /// chart | board | lens | card
+  scope         String
+  /// '' for a chart unit; the board, lens or card id otherwise
+  scope_key     String   @default("") @map("scope_key")
+  board         String?
+  lens          String?
+  /// a natal unit carries 1900-01-01 .. 9999-12-31
+  valid_from    DateTime @map("valid_from") @db.Date
+  valid_to      DateTime @map("valid_to") @db.Date
+  input_hash    String   @map("input_hash")
+  prompt_hash   String   @default("") @map("prompt_hash")
+  answer        Json
+  keys_given    Json     @default("[]") @map("keys_given")
+  keys_cited    Json     @default("[]") @map("keys_cited")
+  input_tokens  Int      @default(0) @map("input_tokens")
+  cached_tokens Int      @default(0) @map("cached_tokens")
+  output_tokens Int      @default(0) @map("output_tokens")
+  ms            Int      @default(0)
+  cost_usd      Float    @default(0) @map("cost_usd")
+  model         String?
+  job_id        String?  @map("job_id")
+  created_at    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  kundli        Kundli   @relation(fields: [kundli_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "reading_prepared_kundli_fkey")
+
+  @@unique([kundli_id, unit, scope, scope_key, valid_from, valid_to, input_hash], name: "reading_prepared_key", map: "reading_prepared_key")
+  @@index([kundli_id, unit, scope_key], map: "idx_reading_prepared_lookup")
+  @@map("reading_prepared")
+}
+
+/// M57 (docs/techniques/11 rev 4 §4.3): one preparation at a time per chart. Claimed in one statement.
+model ReadingPrepLease {
+  kundli_id   String   @id @map("kundli_id")
+  owner       String
+  lease_until DateTime @map("lease_until") @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  kundli      Kundli   @relation(fields: [kundli_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "reading_prep_leases_kundli_fkey")
+
+  @@index([lease_until], map: "idx_reading_prep_leases_until")
+  @@map("reading_prep_leases")
 }
