@@ -22,7 +22,7 @@ import { ACTIVATION_YEARS_AHEAD } from '../digest/activation.js';
 import { annualSetKeys } from '../digest/annualSet.js';
 import { parseApplicability } from '../self/clock.js';
 import { buildManifest, gapsOf, registrationRowsVerdict, verdictOf, type ActivationSpan, type Gap, type ItemState, type ManifestInput, type ManifestItem, type StoredStatusRow, type Verdict } from './manifest.js';
-import { isSyncRetrying, STAGE_LINES, type PipelineStage, type PipelineView } from './types.js';
+import { isSyncRetrying, STAGE_LINES, withInactive, type PipelineStage, type PipelineView } from './types.js';
 import type { PrepJobCounts } from '../prep/queue.js';
 
 export interface PipelineContext {
@@ -37,6 +37,8 @@ export interface PipelineContext {
   prep?: boolean;
   /** READING_PREP=1: the chart's preparation jobs (src/reading/prep/queue.ts); `ready` when every one is settled */
   prepJobs?: PrepJobCounts | null;
+  /** the account is inactive (`auth.is_active = false`): every sweep skips it, so an unfinished chart is `inactive` */
+  inactive?: boolean;
 }
 
 export interface PipelineStatus {
@@ -52,8 +54,12 @@ export interface PipelineStatus {
 
 const STATES: readonly ItemState[] = ['ok', 'missing', 'fetching', 'waiting', 'retrying', 'gap', 'filling'];
 
-/** The stage, from the items and the chart's own state. */
+/** The stage, from the items and the chart's own state; an inactive account's unfinished chart is `inactive`. */
 export function stageOf(items: readonly ManifestItem[], c: PipelineContext): PipelineStage {
+  return withInactive(activeStageOf(items, c), c.inactive);
+}
+
+function activeStageOf(items: readonly ManifestItem[], c: PipelineContext): PipelineStage {
   const req = items.filter((x) => x.required);
   if (!c.anyRows && !c.leaseHeld) return c.syncFailed ? 'blocked' : 'registered';
   if (req.some((x) => x.state === 'missing' || x.state === 'fetching')) return c.syncFailed && !c.leaseHeld ? 'blocked' : 'pulling';
@@ -126,9 +132,9 @@ async function defaultClockSet(prisma: PrismaClient, kundliId: string): Promise<
 
 /** Everything the manifest reads, from the stored rows. Null when the chart does not exist. Throws on a failed read. */
 export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, now: Date, deps: PipelineLoadDeps = {}): Promise<{ input: ManifestInput; context: PipelineContext } | null> {
-  const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { digest_status: true, queue_started_at: true, last_sync_error: true } });
+  const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { user_id: true, digest_status: true, queue_started_at: true, last_sync_error: true } });
   if (!kundli) return null;
-  const [plan, rows, failed, appRow] = await Promise.all([
+  const [plan, rows, failed, appRow, account] = await Promise.all([
     deps.plan ? deps.plan() : loadRegistrationPlan(chartDataDeps(prisma), now.getTime()),
     prisma.kundliData.findMany({
       where: { kundli_id: kundliId, ayanamsa },
@@ -137,6 +143,15 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
     // the failure count lives in the (sealed) error of failed rows only
     prisma.kundliData.findMany({ where: { kundli_id: kundliId, ayanamsa, status: 'failed' }, select: { data_type: true, variant: true, error: true } }),
     prisma.kundliData.findFirst({ where: { kundli_id: kundliId, data_type: 'dasha.applicable', variant: '', ayanamsa, status: 'ready' }, select: { payload: true } }),
+    // doc 14 §3: the sweeps skip inactive accounts; the status says so instead of `pulling`. An account that cannot be
+    // read counts as active (today's stages).
+    (async () => {
+      try {
+        return await prisma.auth.findUnique({ where: { id: kundli.user_id }, select: { is_active: true } });
+      } catch {
+        return null;
+      }
+    })(),
   ]);
   const errors = new Map(failed.map((r) => [`${r.data_type}|${r.variant}`, r.error]));
   const stored: StoredStatusRow[] = rows.map((r) => ({
@@ -183,6 +198,7 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
       // a pull the worker is still retrying (doc 14 §3) is not a failure yet: the chart stays `pulling`
       syncFailed: Boolean(kundli.last_sync_error) && !isSyncRetrying(kundli.last_sync_error),
       prep: isReadingPrepEnabled(),
+      inactive: account?.is_active === false,
     },
   };
 }

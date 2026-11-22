@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChartDataType } from '../../../../src/reading/chartData/catalog.js';
 import { buildManifest, dashaHoles, isRequiredRegistrationType, PIPELINE_GIVE_UP_FAILURES, registrationRowsVerdict, verdictOf, type ActivationSpan, type ManifestInput, type StoredStatusRow } from '../../../../src/reading/pipeline/manifest.js';
 import { computePipeline, pipelineView, readPipelineRow, recomputePipeline, writePipelineRow, type PipelineContext } from '../../../../src/reading/pipeline/status.js';
-import { isSyncRetrying, PIPELINE_STAGES, STAGE_LINES, SYNC_RETRYING_PREFIX } from '../../../../src/reading/pipeline/types.js';
+import { isSyncRetrying, PIPELINE_STAGES, STAGE_LINES, SYNC_RETRYING_PREFIX, withInactive } from '../../../../src/reading/pipeline/types.js';
 import { parseApplicability } from '../../../../src/reading/self/clock.js';
 
 const NOW = new Date('2026-11-22T10:00:00Z');
@@ -266,5 +266,17 @@ describe('a pull the worker is retrying stays pulling (doc 14 §3)', () => {
     const r = rows().filter((x) => x.dataType !== 'dasha.applicable');
     expect(computePipeline(input({ rows: r }), ctx({ syncFailed: false })).stage).toBe('pulling');
     expect(computePipeline(input({ rows: r }), ctx({ syncFailed: true })).stage).toBe('blocked');
+  });
+});
+
+describe('an inactive account (doc 14 §3)', () => {
+  it('an unfinished chart is inactive, not pulling or blocked; a ready chart stays ready', () => {
+    const r = rows().filter((x) => x.dataType !== 'dasha.applicable');
+    expect(computePipeline(input({ rows: r }), ctx({ inactive: true })).stage).toBe('inactive');
+    expect(computePipeline(input({ rows: r }), ctx({ inactive: true, syncFailed: true })).stage).toBe('inactive');
+    expect(computePipeline(input(), ctx({ inactive: true })).stage).toBe('ready');
+    expect(withInactive('checking', true)).toBe('inactive');
+    expect(withInactive('pulling', false)).toBe('pulling');
+    expect(PIPELINE_STAGES).toContain('inactive');
   });
 });

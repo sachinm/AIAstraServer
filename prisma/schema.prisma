@@ -1722,7 +1722,8 @@ model UserNotification {
 /// the engine returned and no error text.
 model KundliPipeline {
   kundli_id  String   @id @map("kundli_id")
-  /// registered | pulling | checking | chart_ready | preparing | ready | blocked | paused
+  /// registered | pulling | checking | chart_ready | preparing | ready | blocked | paused | inactive (check widened by
+  /// migration 20261122300000_kundli_pipeline_inactive)
   stage      String
   /// complete | complete_with_gaps | incomplete
   verdict    String
