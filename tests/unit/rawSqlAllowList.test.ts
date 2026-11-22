@@ -44,6 +44,8 @@ const REVIEWED_PLAIN: Record<string, string> = {
   'scripts/cache-pack-measure.ts': 'doc 71 Phase 0 measure: reads one test kundli user id through Prisma and swallows raw writes (storage dry); runs no raw SQL',
   'scripts/oracle-slice-sizes.ts': 'counts byte sizes of chart rows; reads no value (reviewed for B1; B4.2 reviews scripts again)',
   'scripts/pull-sachin-annual.ts': 'one-off annual backfill size readout (no guard since 2026-11-22): pg_database_size and pg_total_relation_size(kundli_data)/count(*) only; reads no row value',
+  'scripts/prep-replay.ts': 'doc 11 phase 2 dry run: names $executeRaw/$queryRaw only to swallow or refuse raw writes; reads chart ids by prefix through Prisma',
+  'src/reading/prep/queue.ts': 'doc 11 §4.3 one-statement claims: reading_prep_jobs and reading_prep_leases, plain status, lease, owner and id columns only (no sealed column on either table)',
   'src/telemetry/pageTiming.ts': 'page timing telemetry logging: writes timings/spans to page_execution_logs, reads no sealed value',
 };
 
