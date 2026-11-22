@@ -4386,3 +4386,51 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
   served. Not changed here. Done: the same recheck as the clock rows (`PIPELINE_REFUSED_RECHECK_DAYS`).
 - **P3 · open · `SELF_V2_PRESSURE_RETRY_HOURS` is no longer read** (`getSelfV2PressureRetryHours` in `config/env.ts` is
   unused). Done: removed from env.ts and the Lambda configuration by the deploy session.
+
+## Filed 2026-11-22 by the registration pull test (`scripts/registration-pull-test.ts`, fake user `seeduser-regtest-1122`, kundli `665dfcd0`)
+
+- **P1 · open · A new chart's sync and sign-up make a paid Gemini call on staging.** `processOneKundliRow`
+  (`services/kundliQueueService.ts`, the `!wasCompleted` branch) calls `ensureGeminiCacheForUser` on a new chart's first
+  completion, and sign-up (`services/authService.ts`) calls it again. Staging has `CHAT_LLM_PROVIDER=gemini`,
+  `GEMINI_CACHE_ENABLED=1` and `GEMINI_CACHE_TABLE` set; CloudWatch shows `geminiCache created` (TTL 604800 s) lines, so
+  every registration POSTs a Gemini `cachedContents`. Because of it the test could not send the deployed `kundli-sync`
+  event and ran the worker locally with the cache forced off. Done: the cache behind its own flag (off until Sachin says
+  yes), or `GEMINI_CACHE_ENABLED=0` on staging.
+- **P1 · open · `pullRest` reports nothing left when it throws.** In `kundliQueueService.ts` `pullRest` catches the error
+  and returns with `remaining=[]`, so `more:false`: the worker does not re-invoke itself, the run logs `ran /
+  gateComplete`, and `queueDigestBuild` builds the digest from a partial set. On the test chart the rest pull died at
+  102 s (Prisma `kundliData.upsert` error) with 149 of 195 types not stored; the digest was then built on 126 rows.
+  Lambda logged `kundli_full_pull_failed` 6 times in 7 days (one on `75b0d618` at 16:09Z today, `server conn crashed?`).
+  Done: an exception counts as `more` (re-invoke) and no digest is queued until the pull ends.
+- **P1 · open · One database connection for four parallel pulls.** The Lambda `DATABASE_URL` has `connection_limit=1`
+  (pgbouncer) while `KUNDLI_QUEUE_MAX_FETCHES_PER_USER=4`. Lambda logged 176 "Timed out fetching a new connection from
+  the connection pool" lines in 7 days. Done: the limit raised or the concurrency matched to it, and a pool timeout
+  retried instead of ending the pull.
+- **P1 · open · Staging database outages.** `FATAL: service temporarily unavailable` at about 16:08:30Z and again at
+  about 16:35Z on 2026-11-22 (local script), `server conn crashed?` on Lambda at 16:09Z, and "can't reach database
+  server" for about a minute after the first. Cause not found. Done: Render metrics and pgbouncer limits checked, cause
+  named.
+- **P2 · open · 68 registration types never pulled on the new chart, level-3 dashas among them.** After the run:
+  126 of 195 types ready. No row: 26 dashas (`saptharishi_nakshathra` … `nirayana`), all seven `.l3` types
+  (`vimsottari`, `dwisatpathi`, `yogini`, `tithi_ashtottari`, `kaala`, `karaka`, `narayana`), `strength.bhava`,
+  `strength.vimsopaka`, `strength.harsha`, `sahams`, `maturity_ages`, `bhava`, `reading_tables`, `relations.*` and
+  `yogas.*` for 11 vargas, and the seven annual `current` pointers. Manifest: `pulling / incomplete 140/209`, REQUIRED
+  `dasha:vimsottari no_level_3` and `dasha:narayana no_level_3`. A direct effect of the `pullRest` entry above; the
+  deployed sweep would only resume it when the user is active (the fake user was left `is_active=false` on purpose, see
+  below). Done: a new registration reaches `chart_ready` on its own.
+- **P2 · open · A row is left `fetching` after a failed upsert.** Test chart: `dasha.kaala` stays `fetching` after the
+  pull died. `f3d117b0`: `annual.tithi_pravesha` `year=2029;divisional_chart_factor=6` has been `fetching` since
+  2026-11-15 22:28Z. Done: the failure path marks the row `failed` (or releases it), so nothing stays `fetching`.
+- **P2 · open · Inactive `f3d117b0` is shown as `pulling` and will never finish.** Its user is `is_active=false`
+  (the `archishasinha` research chart). All three sweeps (sync, facts, clocks) filter `is_active`, so the new retry never
+  picks it; 55 registration types added since April have no row; no CloudWatch line for it in 3 days; no
+  `kundli_pipeline` row. `scripts/gate-check.ts` still reports `stage=pulling verdict=incomplete`. Decide: run it once by
+  hand, give inactive charts a `paused` stage, or leave them out of the check.
+- **P3 · open · Measured numbers (local worker, staging database, not Lambda).** Gate rows 26 s, facts and chat open at
+  about 45 s, rest pull died at 102 s, sync returned at 121 s, digest built by about 311 s on partial rows (about 50 s of
+  build). Plan: pull ~2 min, digest median 71 s. Rerun on Lambda once the Gemini cache entry above is closed.
+- **P3 · open · Clean up the fake test user.** `seeduser-regtest-1122` (kundli `665dfcd0`) is left `is_active=false`
+  so no deployed sweep touches it. Delete it (a database write: Sachin's OK), or set it active to watch the deployed
+  retry finish it (no Gemini cache then: the chart is already completed).
+- **P3 · open · The test script polls through the same 1-connection pool** (`scripts/registration-pull-test.ts`), which
+  adds contention to the pull it measures. Done: poll with a plain client.
