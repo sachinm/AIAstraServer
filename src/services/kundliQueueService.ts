@@ -9,7 +9,6 @@ import {
   getKundliQueueRowStaggerMs,
   getKundliSyncLeaseMs,
 } from '../config/env.js';
-import { ensureGeminiCacheForUser } from './geminiCacheService.js';
 import { readingBuildFactsEnabled } from '../reading/config.js';
 import { buildFactsForKundli, scheduleFactsBuild } from '../reading/data/factsBuilder.js';
 import { markDigestInputsChanged } from '../reading/digest/status.js';
@@ -292,8 +291,6 @@ export interface RowRunResult {
 }
 
 const FACTS_RETRY_DELAY_MS = 5_000;
-/** The prompt cache is a speed-up, so a worker run waits for it only this long before moving on to the rest. */
-const GEMINI_CACHE_WAIT_MS = 10_000;
 
 /** In a worker run the dossier lands before chat opens. Its failure never blocks chat: the sweep tries again. */
 async function buildFactsBeforeChat(prisma: PrismaClient, kundliId: string): Promise<void> {
@@ -307,12 +304,6 @@ async function buildFactsBeforeChat(prisma: PrismaClient, kundliId: string): Pro
   } catch (err) {
     queueLogError({ event: 'chart_build', kundli_id: kundliId, phase: 'facts', status: 'failed', error: (err as Error).message?.slice(0, 300) });
   }
-}
-
-async function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
-  clearTimeout(timer);
 }
 
 /** Runs one kundli row: gate, dossier, completion, then the rest. Exported for the background worker (kundliSyncWorker.ts). */
@@ -487,13 +478,9 @@ export async function processOneKundliRow(prisma: PrismaClient, row: KundliRowWi
           queue_completed_at: new Date(),
         },
       });
-      if (!wasCompleted) {
-        const cache = ensureGeminiCacheForUser(prisma, userId).catch((err) => {
-          console.error('ensureGeminiCacheForUser after kundli complete failed:', (err as Error).message);
-        });
-        if (inWorker) await settledWithin(cache, GEMINI_CACHE_WAIT_MS);
-        else if (readingBuildFactsEnabled()) scheduleFactsBuild(prisma, kundliId);
-      }
+      // No Gemini cache at chart completion (Sachin, 2026-11-22; docs/gemini-cache/README.md): a cache is made only for
+      // the post-registration preparation run, a card reading or a chat answer, never because a chart finished.
+      if (!wasCompleted && !inWorker && readingBuildFactsEnabled()) scheduleFactsBuild(prisma, kundliId);
 
       // Chat is open; pull everything else Radha serves. A failure here is logged, never undoes the completion: rows
       // that did not land stay missing/failed and the next run (worker re-invoke, sweep or login) resumes from them.

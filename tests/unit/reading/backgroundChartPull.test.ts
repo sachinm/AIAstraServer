@@ -335,15 +335,15 @@ describe('runKundliSync', () => {
     expect(calls).toHaveLength(12);
     expect(kundli.queue_status).toBe('completed'); // chat opened after the gate
     expect(kundli.queue_started_at).toBeNull(); // lease released for the re-invoked run
-    expect(ensureGeminiCacheForUser).toHaveBeenCalledTimes(1);
+    // no Gemini cache at chart completion (docs/gemini-cache/README.md)
+    expect(ensureGeminiCacheForUser).not.toHaveBeenCalled();
 
     const second = await runKundliSync({ prisma, queue: { chart: { repo, fetcher } }, maxMs: 11_500, invoke }, 'k1');
     expect(second).toMatchObject({ status: 'ran', gateComplete: true, more: false });
     expect(calls).toHaveLength(14);
     expect(new Set(calls).size).toBe(14); // nothing fetched twice: the gate and the first two rest items were read
     expect(invoke).toHaveBeenCalledTimes(1);
-    // a resumed run of a completed row does not repeat the completion side effects
-    expect(ensureGeminiCacheForUser).toHaveBeenCalledTimes(1);
+    expect(ensureGeminiCacheForUser).not.toHaveBeenCalled();
   });
 
   it('handleKundliSyncEvent routes a sync event to the worker', async () => {
