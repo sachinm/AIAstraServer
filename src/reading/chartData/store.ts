@@ -16,7 +16,7 @@ import { authToAstroKundliParams, fetchEngineExport, type AstroKundliRequestPara
 import { ANNUAL_DIVISIONAL_OPTION, BUILTIN_CHART_TYPES, VARGA_FACTORS, mergeChartTypes, yearVariant, type ChartDataType, type ChartTypeRow } from './catalog.js';
 import { sealParam } from '../../lib/pii/rawSql.js';
 import { piiHash } from '../../lib/pii/hash.js';
-import { getChartDataFailedMaxTries } from '../../config/env.js';
+import { getChartDataFailedMaxTries, getKundliDataStuckFetchMs } from '../../config/env.js';
 import { DIGEST_VERSION } from '../digest/types.js';
 import { serialRetryRepo } from './dbWriter.js';
 import { isRetryScheduled, PIPELINE_GIVE_UP_FAILURES, retryVerdict } from '../pipeline/retry.js';
@@ -719,6 +719,22 @@ export async function resolveFallbackCoords(place: string, biodata?: unknown): P
 /** md5 of the opened payload (src/lib/pii/hash.ts: sealing the row never changes it). */
 export function payloadHash(payload: unknown): string {
   return piiHash(JSON.stringify(payload ?? null), { alg: 'md5' });
+}
+
+/**
+ * Rows of one kundli left `fetching` longer than KUNDLI_DATA_STUCK_FETCH_MIN (10 min) by a run that died between its
+ * claim and its write (doc 14 §1: `dasha.kaala` on the test chart; a `year=2029` row on `f3d117b0` since 2026-11-15).
+ * Reset to `failed` with `fetched_at` at the cutoff, so the retry schedule (`needsFetch`, 1 minute after a first failure)
+ * finds it due at once and the manifest names it `retrying` instead of `missing`. The sealed `error` column is not
+ * touched (an unmarked failure counts once). Returns how many rows were reset. Throws on a failed write.
+ */
+export async function resetStuckFetching(prisma: PrismaClient, kundliId: string, now: number = Date.now(), olderThanMs: number = getKundliDataStuckFetchMs()): Promise<number> {
+  const cutoff = new Date(now - olderThanMs);
+  const r = await prisma.kundliData.updateMany({
+    where: { kundli_id: kundliId, status: 'fetching', OR: [{ fetch_started_at: null }, { fetch_started_at: { lt: cutoff } }] },
+    data: { status: 'failed', fetched_at: cutoff },
+  });
+  return r.count;
 }
 
 /**

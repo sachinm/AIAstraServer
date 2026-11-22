@@ -22,7 +22,7 @@ import { RETRY_DELAYS_MS } from '../reading/pipeline/retry.js';
 import { queueLog, queueLogError } from '../lib/queueLogger.js';
 import { chartDataDeps } from '../reading/chartData/tool.js';
 import { loadRegistrationPlan, type RegistrationPlan } from '../reading/chartData/registration.js';
-import { CURRENT_VARIANT } from '../reading/chartData/store.js';
+import { CURRENT_VARIANT, resetStuckFetching } from '../reading/chartData/store.js';
 import { readingBuildFactsEnabled } from '../reading/config.js';
 import { buildFactsForKundli } from '../reading/data/factsBuilder.js';
 import { recomputePipeline } from '../reading/pipeline/status.js';
@@ -195,6 +195,8 @@ export interface WorkerDeps {
   ensurePressure?: (prisma: PrismaClient, kundliId: string, asOf: string) => Promise<unknown>;
   /** The chart's one status, recomputed at the end of every sync and clock run (doc 11 §4.2); default recomputePipeline */
   pipeline?: (prisma: PrismaClient, kundliId: string, trigger: 'sync' | 'clock') => Promise<unknown>;
+  /** Rows left `fetching` past KUNDLI_DATA_STUCK_FETCH_MIN reset to `failed` before the pull; default resetStuckFetching */
+  resetStuck?: (prisma: PrismaClient, kundliId: string, now: number) => Promise<number>;
 }
 
 const defaultPipeline = (prisma: PrismaClient, kundliId: string, trigger: 'sync' | 'clock') => recomputePipeline(prisma, kundliId, { trigger });
@@ -312,6 +314,9 @@ export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedA
     }
     const row = (await deps.prisma.kundli.findUnique({ where: { id: kundliId }, include: { user: true } })) as KundliRowWithUser | null;
     if (!row) return { kundliId, status: 'skipped', reason: 'not found' };
+    // a row a dead run left `fetching` is reset and asked again in this run (doc 14 §3); a failed reset never stops the pull
+    const reset = await (deps.resetStuck ?? resetStuckFetching)(deps.prisma, kundliId, now()).catch(() => 0);
+    if (reset > 0) queueLog({ event: 'kundli_data_stuck_reset', kundli_id: kundliId, rows: reset });
     const result = await processOneKundliRow(deps.prisma, row, deps.queue ?? {}, { deadline, leaseAt });
     // doc 70 §4.1 layer 0: the clock set's dated rows, under the lease, only when the chart is complete and time is left
     if (result.gateComplete && !result.more && deadline - now() >= PRESSURE_PULL_MIN_LEFT_MS) {

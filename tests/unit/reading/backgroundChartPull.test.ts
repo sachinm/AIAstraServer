@@ -295,6 +295,24 @@ describe('runKundliSync', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('resets rows left fetching by a dead run before it pulls, and a failed reset does not stop the pull', async () => {
+    const kundli = makeKundli();
+    const prisma = fakePrisma(kundli);
+    const { fetcher, calls } = clockedFetcher();
+    const resetStuck = vi.fn(async () => 2);
+    const out = await runKundliSync({ prisma, queue: { chart: { repo: memRepo(kundli, EXTRA), fetcher } }, maxMs: 12 * 60_000, invoke: vi.fn(async () => true), resetStuck }, 'k1');
+    expect(resetStuck).toHaveBeenCalledWith(prisma, 'k1', expect.any(Number));
+    expect(out).toMatchObject({ status: 'ran', gateComplete: true });
+    expect(calls).toHaveLength(14);
+
+    const kundli2 = makeKundli();
+    const failing = vi.fn(async () => {
+      throw new Error('db down');
+    });
+    const out2 = await runKundliSync({ prisma: fakePrisma(kundli2), queue: { chart: { repo: memRepo(kundli2, EXTRA), fetcher } }, maxMs: 12 * 60_000, invoke: vi.fn(async () => true), resetStuck: failing }, 'k1');
+    expect(out2).toMatchObject({ status: 'ran', gateComplete: true });
+  });
+
   it('builds the dossier before chat opens, and a failed build still opens chat', async () => {
     process.env.READING_FACTS_BUILD = '1';
     const kundli = makeKundli();

@@ -15,6 +15,8 @@ import { processKundliSyncQueue } from '../../../src/services/kundliQueueService
 import { queueLog } from '../../../src/lib/queueLogger.js';
 import { BUILTIN_CHART_TYPES, CHART_TYPE_BY_ID, mergeChartTypes, yearVariant, type ChartDataType, type ChartTypeRow } from '../../../src/reading/chartData/catalog.js';
 import { fetchRegistrationItems, registrationPlan, registrationSet } from '../../../src/reading/chartData/registration.js';
+import { isRequiredRegistrationType } from '../../../src/reading/pipeline/manifest.js';
+import { getPipelineRequiredDashas } from '../../../src/config/env.js';
 import {
   CURRENT_VARIANT,
   clearChartDataCaches,
@@ -186,11 +188,15 @@ describe('registration set (full pull)', () => {
   const plan = registrationPlan(types);
 
   it('is every served natal and annual type, first tier, then registration, then the rest by sort_order; never moving', () => {
-    const tiers = plan.requested.map((t) => t.tier);
+    // the rest leads with the types the manifest requires (doc 14 §3), so the tier order is checked on the others
+    const gateIds = new Set(plan.gate.map((t) => t.id));
+    const req = new Set(getPipelineRequiredDashas());
+    const ordered = plan.requested.filter((t) => gateIds.has(t.id) || !isRequiredRegistrationType(t.id, gateIds, req));
+    const tiers = ordered.map((t) => t.tier);
     expect(tiers.indexOf('registration')).toBe(tiers.lastIndexOf('first') + 1);
     expect(tiers.indexOf('on_demand')).toBe(tiers.lastIndexOf('registration') + 1);
     for (const tier of ['first', 'registration', 'on_demand'] as const) {
-      const orders = plan.requested.filter((t) => t.tier === tier).map((t) => t.sortOrder);
+      const orders = ordered.filter((t) => t.tier === tier).map((t) => t.sortOrder);
       expect(orders).toEqual([...orders].sort((a, b) => a - b));
     }
     expect(plan.requested.some((t) => t.changeClass === 'moving')).toBe(false);
@@ -210,6 +216,19 @@ describe('registration set (full pull)', () => {
     expect(plan.gate.at(-1)!.id).toBe('dasha.narayana');
     for (const t of plan.requested.filter((x) => x.tier === 'first' || x.legacyColumn)) expect(plan.gate).toContain(t);
     expect([...plan.gate, ...plan.rest]).toEqual(plan.requested);
+  });
+
+  it('pulls the required rows first after the gate: dasha.applicable, the year chart, the level-3 rows of the required systems', () => {
+    const p = registrationPlan(types, ['vimsottari', 'narayana']);
+    // dasha.vimsottari and dasha.narayana themselves are gate types (legacy columns)
+    const want = ['annual.tithi_pravesha', 'dasha.applicable', 'dasha.narayana.l3', 'dasha.vimsottari.l3'];
+    expect(p.rest.slice(0, want.length).map((t) => t.id).sort()).toEqual(want);
+    // the gate is never reordered, nothing is dropped or added
+    expect(p.gate).toEqual(plan.gate);
+    expect([...p.requested].map((t) => t.id).sort()).toEqual([...plan.requested].map((t) => t.id).sort());
+    expect([...p.gate, ...p.rest]).toEqual(p.requested);
+    // every level-3 row of the catalogue is in the set when served (doc 14 §3: level 3 is part of registration)
+    for (const id of ['dasha.vimsottari.l3', 'dasha.narayana.l3', 'dasha.yogini.l3', 'dasha.kaala.l3']) expect(p.requested.map((t) => t.id)).toContain(id);
   });
 
   it('a moving type stays out even when a catalog row puts it in the first tier', () => {

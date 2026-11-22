@@ -117,12 +117,22 @@ const FETCH_LEASE_MS = 90_000;
 const CURRENT = 'current';
 const PRESSURE = 'pressure_inventory';
 /** Rows that are required whatever the catalogue tier: the engine's verdict, the year chart (doc 11 §4.2) */
-const ALWAYS_REQUIRED = new Set(['dasha.applicable', 'annual.tithi_pravesha', 'varga.d1', 'varga.d9']);
+export const ALWAYS_REQUIRED: ReadonlySet<string> = new Set(['dasha.applicable', 'annual.tithi_pravesha', 'varga.d1', 'varga.d9']);
 
 /** The dasha system a stored type id names (`dasha.<name>` or `dasha.<name>.l3`), or null. */
 export function dashaSystemOfType(id: string): string | null {
   const m = /^dasha\.([a-z_]+?)(\.l3)?$/.exec(id);
   return m && m[1] !== 'applicable' && m[1] !== 'deep' ? m[1]! : null;
+}
+
+/**
+ * The one "required" rule for a registration-set type, shared by the manifest (what must be present) and the
+ * registration plan (what is pulled first): a gate type, an always-required row, or any row (`.l3` included) of a
+ * dasha system the pipeline requires (PIPELINE_REQUIRED_DASHAS).
+ */
+export function isRequiredRegistrationType(id: string, gateIds: ReadonlySet<string>, requiredDashas: ReadonlySet<string>): boolean {
+  const sys = dashaSystemOfType(id);
+  return gateIds.has(id) || ALWAYS_REQUIRED.has(id) || (sys != null && requiredDashas.has(sys));
 }
 
 /** How many times the row failed in a row (the store's `[failures=n …]` mark; an unmarked failure counts once). */
@@ -214,8 +224,7 @@ export function buildManifest(i: ManifestInput): ManifestItem[] {
   // 1. the registration set: natal rows ('' variant) and the annual `current` pointers
   for (const t of i.requested) {
     const variant = t.variantKind === 'year' ? CURRENT : '';
-    const sys = dashaSystemOfType(t.id);
-    const required = gateIds.has(t.id) || ALWAYS_REQUIRED.has(t.id) || (sys != null && requiredDashas.has(sys));
+    const required = isRequiredRegistrationType(t.id, gateIds, requiredDashas);
     items.push({ id: t.id, kind: t.id === 'dasha.applicable' ? 'applicable' : 'row', need: gateIds.has(t.id) ? 'chat' : 'pass1', required, ...rowState(byKey.get(keyOf(t.id, variant)), now) });
   }
 
