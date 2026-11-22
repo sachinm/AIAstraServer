@@ -407,6 +407,22 @@ describe('runKundliSync', () => {
     expect(digest.queueDigestBuild).not.toHaveBeenCalled();
   });
 
+  it('a failed pull whose re-invoke did not go out is stored as final (blocked), not as retrying', async () => {
+    const kundli = makeKundli();
+    const prisma = fakePrisma(kundli);
+    const { fetcher } = clockedFetcher();
+    const repo = memRepo(kundli, EXTRA);
+    const claim = repo.claim.bind(repo);
+    repo.claim = async (id, key, params, ay, lease) => {
+      if (key.dataType === 'yogas') throw new Error('upsert failed');
+      return claim(id, key, params, ay, lease);
+    };
+    const out = await runKundliSync({ prisma, queue: { chart: { repo, fetcher } }, maxMs: 12 * 60_000, invoke: vi.fn(async () => false) }, 'k1');
+    expect(out).toMatchObject({ pullFailed: true, reinvoked: false });
+    expect(kundli.last_sync_error).toMatch(/^Pull failed; left to the sweep: /);
+    expect(isSyncRetrying(kundli.last_sync_error)).toBe(false);
+  });
+
   it('a retried run waits its back-off first; once the retries are spent the error is final and nothing is re-invoked', async () => {
     process.env.KUNDLI_SYNC_RETRY_MAX = '2';
     process.env.KUNDLI_SYNC_RETRY_BACKOFF_MS = '1000,2000';

@@ -338,13 +338,16 @@ const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedAt?: number, attempt = 0): Promise<KundliSyncOutcome> {
   const now = deps.now ?? Date.now;
   const maxMs = deps.maxMs ?? getKundliSyncMaxMs();
+  // the budget counts from the invocation's start, the back-off wait included, so a long wait never pushes the last
+  // chunk past the Lambda timeout
+  const begun = startedAt ?? now();
   if (attempt > 0) {
     // the back-off runs here, in the new invocation, so the failed run (and a sweep that ran it) is not held up
     const wait = getKundliSyncRetryBackoffMs(attempt - 1);
     queueLog({ event: 'kundli_sync_retry_wait', kundli_id: kundliId, attempt, wait_ms: wait });
     if (wait > 0) await (deps.sleep ?? sleepMs)(wait);
   }
-  const deadline = (startedAt ?? now()) + maxMs;
+  const deadline = begun + maxMs;
   let leaseAt: Date | null = null;
   try {
     leaseAt = await acquireLease(deps.prisma, kundliId, now(), maxMs + LEASE_MARGIN_MS);
@@ -380,7 +383,14 @@ export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedA
     if (result.pullError) {
       // doc 14 §3: a failed pull is never "nothing left"; the next attempt waits its back-off in its own invocation
       if (retry) reinvoked = await (deps.invoke ?? invokeKundliSyncAsync)(kundliId, attempt + 1);
-      // not re-invoked (off Lambda, the call failed, or the retries are spent): the sweep picks the kundli up again
+      // not re-invoked (off Lambda, the call failed, or the retries are spent): the sweep picks the kundli up again. The
+      // "retrying" label is kept only when a retry is really on its way; otherwise the error is stored as final.
+      if (retry && !reinvoked) {
+        await deps.prisma.kundli
+          .update({ where: { id: kundliId }, data: { last_sync_error: `Pull failed; left to the sweep: ${result.pullError}`.slice(0, 600) } })
+          .catch(() => undefined);
+        await refreshPipeline(deps, kundliId, 'sync');
+      }
       queueLogError({ event: 'kundli_sync_pull_failed', kundli_id: kundliId, attempt, retry, reinvoked, retry_max: retryMax, error: result.pullError.slice(0, 300) });
       return { kundliId, status: 'ran', gateComplete: result.gateComplete, more: result.more, reinvoked, pullFailed: true, attempt };
     }

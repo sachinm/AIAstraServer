@@ -4443,10 +4443,11 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
 - **P2 · open · Web and admin do not know stage `inactive`.** `PipelineStage` (src/reading/pipeline/types.ts) is a contract
   the web builds against; `AIAstra_WEB` and `aiadastra_admin` must show it (line: "This account is not active, so its
   chart is not being prepared."). Done: both repos handle it.
-- **P2 · open · The digest sweep still builds a digest from a partial set.** Only the sync path waits for
-  `registrationRowsVerdict` (7d06aba). `findDigestCandidates` (src/reading/digest/event.ts) builds any `pending` digest once
-  the dossier is ready, including a chart whose pull is running or retrying. Done: the sweep skips a chart whose sync lease
-  is held or whose rows verdict is `incomplete`.
+- **P3 · open · The digest sweep's wait is narrower than the sync path's.** `findDigestCandidates`
+  (src/reading/digest/event.ts) now skips a chart whose sync lease is held or whose pull is being retried (follow-up
+  commit on `fix/registration-pull`), but it does not check `registrationRowsVerdict`: a chart whose required row failed
+  between runs (no lease, no retry label) can still get a digest from the sweep. Kept narrow on purpose so a given-up
+  required row does not hold the digest forever (next entry). Done: decided with the next entry.
 - **P2 · open · A required row given up never lets the sync path queue the digest.** After PIPELINE_GIVE_UP_FAILURES the row
   is a `gap` and `registrationRowsVerdict` stays `incomplete`; the chart is `blocked` and only the digest sweep builds it.
   Done: Sachin decides whether a given-up required row may build the digest (with the gap named) or keeps the chart blocked.
@@ -4463,6 +4464,15 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
 - **P3 · open · Stored `kundli_pipeline` rows of inactive charts keep their old stage.** No sweep recomputes them (they are
   skipped); the gate and `scripts/gate-check.ts` read the live account, the admin reading the stored row does not. Done:
   recompute when an account is deactivated, or a one-off recompute.
+- **P3 · open · A retried `claim` can wait out its own lease.** `serialRetryRepo` retries `claim` on a dropped connection;
+  if the first try committed before the drop, the retry finds its own fresh `fetching` row, returns "not owned", and the
+  run waits up to 90 s (the lease) for a fetch nobody makes, then reports the item `still fetching`. Rare (needs a drop
+  after commit). Done: the claim returns the row's `fetch_started_at` and a retry that sees its own claim treats it as
+  owned, or accepted.
+- **P3 · open · The in-process fallback keeps the "retrying" label without a retry.** Off Lambda (and in
+  `processKundliSyncQueue`) a failed rest pull writes `pull retrying: …` but nothing re-invokes; the stage stays `pulling`
+  until the next login or sweep run clears it. The worker path writes the final text when no re-invoke went out. Done:
+  the in-process path writes the final text too.
 - **P3 · open · The retry back-off is spent inside a Lambda invocation.** A retried sync run sleeps 10 s to 240 s
   (KUNDLI_SYNC_RETRY_BACKOFF_MS) before it starts; that time is billed. Done: accepted, or a scheduled one-off event.
 - **P3 · open · One serial writer per repository, not per process.** `chartDataDeps(prisma)` builds a new repository per
@@ -4474,7 +4484,7 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
 - **P2 · open · Tests written, not run (owner's instruction, 2026-11-22).** New: `tests/unit/geminiCacheCallers.test.ts`,
   `tests/unit/reading/chartData/dbWriter.test.ts`, `tests/unit/reading/chartData/stuckFetching.test.ts`. Changed:
   `tests/unit/reading/backgroundChartPull.test.ts`, `tests/unit/reading/registrationFullPull.test.ts`,
-  `tests/unit/reading/pipeline/manifest.test.ts`, `tests/unit/reading/prep/gate.test.ts`. Not re-run after the change:
+  `tests/unit/reading/pipeline/manifest.test.ts`, `tests/unit/reading/prep/gate.test.ts`, `tests/unit/reading/digest/event.test.ts`. Not re-run after the change:
   `tests/unit/kundliQueue*`, `tests/unit/chartStatus.test.ts`, `tests/unit/reading/digest`, `tests/unit/reading/prep`,
   `tests/unit/auth`, `tests/unit/profile`. Only `npx tsc --noEmit` was run (exit 0). Done: all run green.
 - **P3 · open · `scripts/registration-pull-test.ts` header is out of date.** It says the deployed run would create a

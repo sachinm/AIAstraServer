@@ -142,7 +142,7 @@ const typeDefs = /* GraphQL */ `
 
   "The one status of a chart from registration to ready, and whether a reading may start"
   type PipelineView {
-    "registered | pulling | checking | chart_ready | preparing | ready | blocked | paused"
+    "registered | pulling | checking | chart_ready | preparing | ready | blocked | paused | inactive"
     stage: String!
     "steps or jobs finished"
     done: Int!
