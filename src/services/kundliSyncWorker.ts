@@ -17,7 +17,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
-import { getKundliSyncEventToken, getKundliSyncMaxMs, getKundliSyncSweepBatch, getReadingClocks, getSelfV2PressureMaxAgeDays } from '../config/env.js';
+import { getKundliSyncEventToken, getKundliSyncMaxMs, getKundliSyncSweepBatch, getReadingClocks, getSelfV2PressureMaxAgeDays, isReadingPrepEnabled } from '../config/env.js';
 import { RETRY_DELAYS_MS } from '../reading/pipeline/retry.js';
 import { queueLog, queueLogError } from '../lib/queueLogger.js';
 import { chartDataDeps } from '../reading/chartData/tool.js';
@@ -412,7 +412,15 @@ export interface SweepResult {
  * kundlis not reached wait for the next sweep. Never throws.
  */
 export async function runKundliSyncSweep(
-  deps: WorkerDeps & { batch?: number; find?: typeof findIncompleteKundlis; findFacts?: typeof findKundlisMissingFacts; findClocks?: typeof findKundlisMissingClocks; deepSweep?: (prisma: PrismaClient) => Promise<unknown> },
+  deps: WorkerDeps & {
+    batch?: number;
+    find?: typeof findIncompleteKundlis;
+    findFacts?: typeof findKundlisMissingFacts;
+    findClocks?: typeof findKundlisMissingClocks;
+    deepSweep?: (prisma: PrismaClient) => Promise<unknown>;
+    /** the preparation queue's part (doc 11 §4.3; READING_PREP=1 only; default runPrepSweep) */
+    prepSweep?: (prisma: PrismaClient) => Promise<unknown>;
+  },
 ): Promise<SweepResult> {
   const now = deps.now ?? Date.now;
   const startedAt = now();
@@ -470,6 +478,13 @@ export async function runKundliSyncSweep(
   if (!stoppedForBudget) {
     await (deps.deepSweep ?? ((p: PrismaClient) => import('../workers/dashaDeepFocus.js').then((m) => m.runDashaDeepSweep(p))))(deps.prisma).catch((err: Error) =>
       queueLogError({ event: 'dasha_deep_sweep_failed', error: err.message?.slice(0, 300) }),
+    );
+  }
+  // the preparation queue (doc 11 §4.3): lapsed leases requeued, failed jobs retried after 30 min, charts with runnable
+  // jobs started. Not behind the budget: it only updates rows and sends events. Off unless READING_PREP=1.
+  if (isReadingPrepEnabled()) {
+    await (deps.prepSweep ?? ((p: PrismaClient) => import('../reading/prep/dispatch.js').then((m) => m.runPrepSweep({ prisma: p }))))(deps.prisma).catch((err: Error) =>
+      queueLogError({ event: 'reading_prep_sweep_failed', error: err.message?.slice(0, 300) }),
     );
   }
   queueLog({ event: 'kundli_sync_sweep_done', candidates: ids.length, processed: outcomes.length, facts_tried: factsTried, clocks_pulled: clocksPulled, stopped_for_budget: stoppedForBudget });

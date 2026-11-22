@@ -212,7 +212,7 @@ export interface QueueDeps {
    */
   v2Build?: (prisma: PrismaClient, userId: string, kundliId: string, asOf: string, opts?: V2BuildOpts) => Promise<{ status: string; ms?: Record<string, number> }>;
   /** the reading gate (docs/techniques/11 §4.8; default src/reading/prep/gate.ts readingGate; tests replace it) */
-  readingGate?: (prisma: PrismaClient, kundliId: string) => Promise<{ locked: boolean }>;
+  readingGate?: (prisma: PrismaClient, kundliId: string, opts?: { dashboard?: string }) => Promise<{ locked: boolean }>;
 }
 
 export interface V2BuildOpts {
@@ -349,9 +349,9 @@ async function runV2OwnedBuild(deps: QueueDeps, selfDeps: SelfDeps, userId: stri
 export type QueueOutcome = 'invoked' | 'in_process' | 'already_building' | 'failed_recently' | 'skipped' | 'preparing';
 
 /** The gate, loaded when asked (the gate reads this module's markers; a static import would be a cycle). */
-async function defaultReadingGate(prisma: PrismaClient, kundliId: string): Promise<{ locked: boolean }> {
+async function defaultReadingGate(prisma: PrismaClient, kundliId: string, opts: { dashboard?: string } = {}): Promise<{ locked: boolean }> {
   const { readingGate } = await import('../prep/gate.js');
-  return readingGate(prisma, kundliId);
+  return readingGate(prisma, kundliId, opts);
 }
 
 /**
@@ -366,7 +366,8 @@ export async function queueSelfReadingBuild(deps: QueueDeps, userId: string, kun
   const otherClock = Boolean(opts.clock && marker.clock && marker.clock !== opts.clock);
   if (marker.state === 'building' && !otherClock) return 'already_building';
   // the one gate every queue door asks (doc 11 §4.8): a chart not ready, or a build running elsewhere, queues nothing
-  const gate = await (deps.readingGate ?? defaultReadingGate)(deps.prisma, kundliId).catch(() => ({ locked: false }));
+  // the door names its board: with READING_PREP=1 the gate's per-dashboard fallback reads it (READING_PREP=0: ignored)
+  const gate = await (deps.readingGate ?? defaultReadingGate)(deps.prisma, kundliId, { dashboard: board }).catch(() => ({ locked: false }));
   if (gate.locked) {
     queueLog({ event: 'reading_build_gated', kundli_id: kundliId, board });
     return 'preparing';

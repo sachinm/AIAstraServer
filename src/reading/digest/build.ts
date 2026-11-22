@@ -15,6 +15,7 @@ import { lordCode } from '../timeline/dashas.js';
 import { ARUDHA_ARGALA_VARGAS, AVASTHA_VARGAS, VARGA_FACTORS } from '../chartData/catalog.js';
 import { buildActivationRows, dashaSystemOfKey, LIFELONG_MAX_LEVEL, type ActivationRowInput } from './activation.js';
 import { deleteKundliTechniqueOutputs } from '../../techniques/outputStore.js';
+import { isReadingPrepEnabled } from '../../config/env.js';
 import { DIGEST_VERSION, FACTS_ITEM, itemKey, type AnnualPlanetCard, type AnnualRow, type AntardashaFruitionCell, type AvasthaMultipliers, type DashaCharterDigest, type DigestRowInput, type DigestSource, type DigestStatus, type DoshaDetails, type HouseCard, type PendingKarmaSource, type PlanetCard, type PointRow, type ShadbalaComponentsDigest, type StarProfile, type SunProximity, type YogaRow } from './types.js';
 
 type Obj = Record<string, unknown>;
@@ -1733,6 +1734,10 @@ async function doBuild(prisma: PrismaClient, kundliId: string, opts: DigestBuild
     const builtAt = new Date();
     await writeDigest(prisma, kundliId, rows, activation, builtAt, held);
     await deleteKundliTechniqueOutputs(prisma, kundliId).catch(() => 0);
+    // doc 11 §4.5: prepared answers (`reading_prepared`) are NOT deleted by a rebuild. With READING_PREP=1 the chart's
+    // preparation jobs run again instead: each processor re-resolves what it read, an answer whose input hash is
+    // unchanged is found and kept, a changed one is stored and supersedes the old (src/reading/prep/store.ts). Off: nothing
+    if (isReadingPrepEnabled()) await resetPreparation(prisma, kundliId);
     await (prisma as unknown as { areaBuild?: { deleteMany?: (args: { where: { kundli_id: string } }) => Promise<unknown> } }).areaBuild
       ?.deleteMany?.({ where: { kundli_id: kundliId } })
       .catch(() => 0);
@@ -1742,6 +1747,16 @@ async function doBuild(prisma: PrismaClient, kundliId: string, opts: DigestBuild
     const type = digestErrorType(err);
     await prisma.kundli.updateMany({ where: { id: kundliId, digest_status: 'building' }, data: { digest_status: 'failed', digest_error: type } }).catch(() => undefined);
     return { status: 'failed', rows: 0, activation: 0, ms: Date.now() - t0, error: type };
+  }
+}
+
+/** READING_PREP=1: the chart's preparation jobs run again after a rebuild (doc 11 §4.5). Never throws (M57 may be missing). */
+async function resetPreparation(prisma: PrismaClient, kundliId: string): Promise<void> {
+  try {
+    const { resetPrepJobs } = await import('../prep/queue.js');
+    await resetPrepJobs(prisma, kundliId, new Date());
+  } catch {
+    // no queue in this database yet: the next recompute writes the jobs
   }
 }
 
