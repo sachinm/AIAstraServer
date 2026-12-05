@@ -2485,8 +2485,155 @@ const SELF_V2_AGENTS: TechniqueDef[] = [
   },
 ];
 
+// ---------------------------------------------------------------- Blind Career Reading Suite (docs/techniques/career-blind/05..09)
 
-export const TECHNIQUES: TechniqueDef[] = [...WORK_BUILT, ...WORK_EXTRA_BUILT, ...LUCKY_SCENARIO_ROWS, ...LUCKY_SHARED, ...LOVE_PLANNED, ...LOVE_SUBAREAS, ...LOVE_EXTRA_BUILT, ...SELF_PLANNED, ...SELF_EXTRA_BUILT, ...SELF_READING, ...BOARD_READING_BUILT, ...GENERAL, ...DIGEST, ...LIFE, ...RESEARCH, ...SELF_V2, ...SELF_V2_AGENTS];
+const CAREER_BLIND_SELECTORS: TechniqueSelectors = {
+  boards: ['work'],
+  subjects: ['career_work', 'income_wealth'],
+  horizons: ['now', '3m', '6m', '1y', 'custom'],
+  houses: [1, 2, 3, 6, 7, 8, 9, 10, 11, 12],
+  vargas: ['D1', 'D9', 'D10'],
+};
+
+const CAREER_BLIND_CHARTS: TechniqueChart[] = [
+  c('natal', 'facts'),
+  c('divisional', 'D1'),
+  c('divisional', 'D9'),
+  c('divisional', 'D10'),
+  c('jaimini', 'charakaraka'),
+  c('jaimini', 'arudhas'),
+  c('ashtakavarga', 'sav'),
+  c('dasha', 'applicable'),
+  c('dasha', 'vimshottari'),
+  c('dasha', 'conditional'),
+  c('dasha', 'narayana'),
+  c('dasha', 'yogini'),
+  c('dasha', 'kaala'),
+  c('annual', 'tithi_pravesha'),
+  c('annual', 'varsha'),
+  c('annual', 'tajaka'),
+  c('annual', 'sahams'),
+  c('annual', 'mudda'),
+  c('annual', 'patyayini'),
+  c('transit', 'transit_overlay'),
+  c('transit', 'double_transit'),
+];
+
+const CAREER_BLIND_INPUTS: ContractInput[] = [
+  inp('house', 'D1, D9, D10 houses 1..12 with lords, co-lords, argala, sav, cusp_star', 'house_card'),
+  inp('planet', 'D1, D9, D10 cards for all 9 grahas with avasthas, sun_proximity, star_chain, dasha_charter', 'planet_card'),
+  inp('yoga', 'D1, D9, D10 yogas, doshas, and Step 3a debilitation cancellations', 'yoga_row'),
+  inp('point', 'AL, A6, A7, A8, A10, A11, UL, AK, AmK, badhaka, K64M, K64L, KD22, BB', 'point_row'),
+  inp('star', 'Moon star, lagna star, tara flags, and pending karma houses', 'star_profile'),
+  inp('annual', 'TP(Y/Y+1), VP(Y/Y+1), raw annual.tajaka, 36 Sahams, Mudda, Patyayini', 'annual_row'),
+  inp('activation', 'L1-L4 periods overlapping horizon across conditional, vimshottari, narayana, yogini, kaala', 'activation_row'),
+  inp('transit', 'daily 9-planet overlays, step=month double_transit join, eclipses, stations, Me Rx', 'transit_row'),
+];
+
+const CAREER_BLIND_PLANNED: TechniqueDef[] = [
+  {
+    id: 'career.unified_adaptive_blind_engine',
+    title: 'Unified Adaptive Blind Career Engine (Stages 0–6, Branches B1–B7 & Stage 4.5 Ensemble Arbiter)',
+    category: 'work',
+    board: 'work',
+    status: 'planned',
+    charts: CAREER_BLIND_CHARTS,
+    algorithm: [
+      'Stage 0 (Fail-Closed Preflight + B1 Cusp Guard): Validate request params and M1..M8 mandatory DB prerequisites; evaluate unified D1/D9/D10 cusp & rounding guard and emit 3-Event Blind BTR Quiz when CUSP_CAUTION fires',
+      'Stage 1 (Blind Extractor & Sanitizer): Query only the 9 allowed astronomical tables (chart columns only on kundlis), apply raw annual.tajaka bypass (GAP-1), step=month double_transit join (GAP-6), Saham parity flags (GAP-7), physical withholding of shadbala/moola/sudasa/kalachakra L2+, and CoverageInventory',
+      'Stage 2 (Adaptive Router B2..B5): Route 9-system conditional dasha priority & L2 overlap (B2), Age-36 D9 maturity & 26-35 linear ramp (B3), 12-Lagna functional map + 5-Ref Career Axis + Step 3a + 5 Avasthas (B4), and Blind Career Archetype Auto-Router including Hybrid Multi-Track split (B5)',
+      'Stage 3 (5x Parallel Domain Fan-Out): Execute 4-school natal architecture, selectCharterMahadasha + 9x9 matrix, runningTithiPravesha + Dual-VP raw Tajaka + 36 Sahams, daily transit + Saham +-3 deg ignitions, and B7 Vitality/Liquidity/Hurricane Gate',
+      'Stage 4 & 4.5 (Dual-Model Scoring & Ensemble Arbiter): Run Model A (100-pt + Rank 3 0.25..1.25x + 3-Method Gate + Rank 3 > Rank 5 override) and Model B (Tajaka 25/25/20/20/10 + Radda/Manahoo/Bandhana vetoes), fuse per bucket (0.55/0.45 when VP Tajaka stored, 0.65/0.35 when NOT STORED) into 6 verdict states and strict Action Modes',
+      'Stage 5 (Granularity & 4-Tier Playbook): Split horizon via Mon-Sun Week Splitter (W01..W57 or W01..W53) with L4: N/A boundary honesty, day-level inflections, 4-Tier Guna Playbook, and UnifiedAdaptiveCareerOutput JSON/Markdown',
+      'Stage 6 (2x Parallel Blind QA Firewall): Pass Gate 1 (G1-1..G1-7) deterministic purity/continuity checks and Gate 2 (E1..E4) >=15 raw AstroBundle spot-checks with 0 discrepancies',
+    ],
+    special: 'Canonical master specification uniting planned techniques 05–08; planned pipeline agents registered under career.* (career.blind_extractor, career.system_selector, career.natal_architect, career.dasha_charter, career.annual_return, career.transit_calendar, career.convergence_scorer, career.ensemble_arbiter, career.playbook_synth, career.blind_gate_verifier)',
+    source: 'docs/techniques/career-blind/09-unified-adaptive-blind-career-engine.md; 00-08',
+    code: 'not built (docs/techniques/career-blind/09-unified-adaptive-blind-career-engine.md)',
+    agents: [],
+    accuracy: 'none',
+    selectors: CAREER_BLIND_SELECTORS,
+    contract: codeContract(CAREER_BLIND_INPUTS, 'career_blind_unified.v1'),
+  },
+  {
+    id: 'career.blind_retrospective_charter',
+    title: 'Blind Past Events Audit & Multi-Decade Career Charter (Tech 05)',
+    category: 'work',
+    board: 'work',
+    status: 'planned',
+    charts: CAREER_BLIND_CHARTS,
+    algorithm: [
+      'Scan Age 22..as_of_date in 6-month slices with zero biographical access to detect top 8-12 non-overlapping multi-clock career inflection milestones for blind hit-rate benchmarking',
+      'Compute 4-school D1/D9/D10 career architecture, immediate 1/3/6/9/12-month tactical ladder, B7 Hurricane Evacuation Protocol, and selectCharterMahadasha >=10-year 5-Vector + 9x9 charter',
+    ],
+    special: 'Companion module unified into career.unified_adaptive_blind_engine',
+    source: 'docs/techniques/career-blind/05-technique-blind-past-events-and-career-charter.md; 09',
+    code: 'not built (docs/techniques/career-blind/05-technique-blind-past-events-and-career-charter.md)',
+    agents: [],
+    accuracy: 'none',
+    selectors: { ...CAREER_BLIND_SELECTORS, horizons: ['life', 'custom'] },
+    contract: codeContract(CAREER_BLIND_INPUTS, 'career_blind_charter.v1', 'career.unified_adaptive_blind_engine'),
+  },
+  {
+    id: 'career.monthly_7system_forecast',
+    title: 'Monthly 7-System Career Forecast (Tech 06)',
+    category: 'work',
+    board: 'work',
+    status: 'planned',
+    charts: CAREER_BLIND_CHARTS,
+    algorithm: [
+      'Overlay 7 clocks (Transits, TP, Applicable Conditional Dasha, Vimshottari, Narayana, Kaala/Kalachakra L1, Yogini) across 13 monthly buckets with explicit Kaala vs Kalachakra L1-only & TP null disclosures',
+      'Score (a) Promotion %, (b) Job Change %, and (c) Tier 1/2/3 search windows under Model A 100-pt rubric and 3-Method Confirmation Gate',
+    ],
+    special: 'Companion module unified into career.unified_adaptive_blind_engine',
+    source: 'docs/techniques/career-blind/06-technique-monthly-7system-career-forecast.md; 09',
+    code: 'not built (docs/techniques/career-blind/06-technique-monthly-7system-career-forecast.md)',
+    agents: [],
+    accuracy: 'none',
+    selectors: CAREER_BLIND_SELECTORS,
+    contract: codeContract(CAREER_BLIND_INPUTS, 'career_monthly_7system.v1', 'career.unified_adaptive_blind_engine'),
+  },
+  {
+    id: 'career.weekly_56week_tactical',
+    title: 'Weekly 56-Week Tactical Career Decision Engine (Tech 07)',
+    category: 'work',
+    board: 'work',
+    status: 'planned',
+    charts: CAREER_BLIND_CHARTS,
+    algorithm: [
+      'Split horizon into canonical Mon-Sun weeks (W01..W57/W53) with L4 Sookshma resolution up to deep_to and explicit L4: N/A thereafter',
+      'Apply daily transit, Me Rx, station, and eclipse modulators to separate Outreach/Interviewing from Offer/Signing/Joining and Hold/Caution weeks',
+    ],
+    special: 'Companion module unified into career.unified_adaptive_blind_engine',
+    source: 'docs/techniques/career-blind/07-technique-weekly-56week-tactical-career-forecast.md; 09',
+    code: 'not built (docs/techniques/career-blind/07-technique-weekly-56week-tactical-career-forecast.md)',
+    agents: [],
+    accuracy: 'none',
+    selectors: CAREER_BLIND_SELECTORS,
+    contract: codeContract(CAREER_BLIND_INPUTS, 'career_weekly_56w.v1', 'career.unified_adaptive_blind_engine'),
+  },
+  {
+    id: 'career.method5_tajaka_varshaphala',
+    title: 'Method 5: Tajaka Varshaphala + Sahams + Mudda / Patyayini (Tech 08)',
+    category: 'work',
+    board: 'work',
+    status: 'planned',
+    charts: CAREER_BLIND_CHARTS,
+    algorithm: [
+      'Extract Dual Solar-Return charts VP(Y) and VP(Y+1) using raw kundli_data annual.tajaka bypass (GAP-1), 36 Sahams with parity caveats (GAP-7), and Mudda x Patyayini L1/L2 convergences',
+      'Score via Model B rubric and apply Radda/Manahoo/Duhphali/Easarapha/Bandhana deal-cancellation vetoes',
+    ],
+    special: 'Companion module unified into career.unified_adaptive_blind_engine',
+    source: 'docs/techniques/career-blind/08-technique-method5-tajaka-varshaphala-sahams.md; 09',
+    code: 'not built (docs/techniques/career-blind/08-technique-method5-tajaka-varshaphala-sahams.md)',
+    agents: [],
+    accuracy: 'none',
+    selectors: CAREER_BLIND_SELECTORS,
+    contract: codeContract(CAREER_BLIND_INPUTS, 'career_method5_tajaka.v1', 'career.unified_adaptive_blind_engine'),
+  },
+];
+
+export const TECHNIQUES: TechniqueDef[] = [...WORK_BUILT, ...WORK_EXTRA_BUILT, ...CAREER_BLIND_PLANNED, ...LUCKY_SCENARIO_ROWS, ...LUCKY_SHARED, ...LOVE_PLANNED, ...LOVE_SUBAREAS, ...LOVE_EXTRA_BUILT, ...SELF_PLANNED, ...SELF_EXTRA_BUILT, ...SELF_READING, ...BOARD_READING_BUILT, ...GENERAL, ...DIGEST, ...LIFE, ...RESEARCH, ...SELF_V2, ...SELF_V2_AGENTS];
 
 const BY_ID = new Map(TECHNIQUES.map((t) => [t.id, t]));
 
