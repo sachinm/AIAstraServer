@@ -1819,3 +1819,22 @@ model ReadingPrepLease {
   @@index([lease_until], map: "idx_reading_prep_leases_until")
   @@map("reading_prep_leases")
 }
+
+/// M58: maps city place_keys (e.g. Pune 18.52,73.86,5.5 and Delhi 28.61,77.21,5.5) into a shared timezone's canonical
+/// `transit_range_skies` anchor (`18.52,73.86,5.5` for Asia/Kolkata). Applies ONLY to horizon-independent planetary sky;
+/// sunrise-based `day_tables` and local-lagna `transit_instants` stay city-exact. Public city metadata (no PII).
+model TransitTimezonePlace {
+  place_key               String   @id @map("place_key")
+  city_slug               String   @unique @map("city_slug")
+  city_label              String   @map("city_label")
+  lat                     Float
+  lon                     Float
+  iana_tz                 String   @map("iana_tz")
+  tz_id                   String   @map("tz_id")
+  utc_offset_hours        Float    @map("utc_offset_hours")
+  canonical_sky_place_key String   @map("canonical_sky_place_key")
+  created_at              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([canonical_sky_place_key], map: "idx_transit_tz_places_canonical")
+  @@map("transit_timezone_places")
+}

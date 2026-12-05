@@ -19,6 +19,7 @@ import { fetchTransit, type VargaFactors } from '../chartData/transit.js';
 import { fetchSharedSkyRange, type TransitRangeOptions, type TransitRangePayload } from '../chartData/transitRange.js';
 import { piiHash } from '../../lib/pii/hash.js';
 import { openRow, sealParam } from '../../lib/pii/rawSql.js';
+import { resolveSharedSkyPlace } from './timezoneMap.js';
 
 export const DEFAULT_AYANAMSA = 'LAHIRI';
 
@@ -69,8 +70,9 @@ export interface RangeKey {
 }
 
 export function rangeKey(opts: TransitRangeOptions, place: AtPlace, ayanamsa = DEFAULT_AYANAMSA): RangeKey {
+  const canonical = resolveSharedSkyPlace(place);
   return {
-    placeKey: placeKey(place),
+    placeKey: placeKey(canonical),
     from: opts.from,
     to: opts.to,
     planetsKey: [...new Set(opts.planets ?? ['Sa', 'Ju', 'Ra', 'Ke'])].sort().join(','),
@@ -273,7 +275,8 @@ const defaultFetchSnapshot = (at: string, place: AtPlace, factors: VargaFactors 
  * it is stored, as a guard.
  */
 export async function getSharedRange(opts: TransitRangeOptions, place: AtPlace, deps: EphemerisDeps = {}): Promise<{ payload: TransitRangePayload; source: 'cache' | 'radha' }> {
-  const key = rangeKey(opts, place);
+  const canonical = resolveSharedSkyPlace(place);
+  const key = rangeKey(opts, canonical);
   const repo = deps.repo ?? (await defaultRepo());
   let stored = true;
   try {
@@ -285,10 +288,10 @@ export async function getSharedRange(opts: TransitRangeOptions, place: AtPlace, 
   }
   const id = `r|${key.placeKey}|${key.from}|${key.to}|${key.planetsKey}|${key.flagsKey}`;
   const payload = await coalesce(id, async () => {
-    const raw = await (deps.fetchRange ?? ((o, p) => fetchSharedSkyRange(p, o)))(opts, place);
+    const raw = await (deps.fetchRange ?? ((o, p) => fetchSharedSkyRange(p, o)))(opts, canonical);
     return stripRangeToSky(raw);
   });
-  if (stored) await repo.putRange(key, place, { payload, calcVersion: calcVersionOf(payload) }).catch((err) => warnStore(err, 'write range'));
+  if (stored) await repo.putRange(key, canonical, { payload, calcVersion: calcVersionOf(payload) }).catch((err) => warnStore(err, 'write range'));
   return { payload, source: 'radha' };
 }
 
