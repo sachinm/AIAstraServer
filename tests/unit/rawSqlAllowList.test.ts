@@ -47,6 +47,7 @@ const REVIEWED_PLAIN: Record<string, string> = {
   'scripts/prep-replay.ts': 'doc 11 phase 2 dry run: names $executeRaw/$queryRaw only to swallow or refuse raw writes; reads chart ids by prefix through Prisma',
   'src/reading/prep/queue.ts': 'doc 11 §4.3 one-statement claims: reading_prep_jobs and reading_prep_leases, plain status, lease, owner and id columns only (no sealed column on either table)',
   'src/telemetry/pageTiming.ts': 'page timing telemetry logging: writes timings/spans to page_execution_logs, reads no sealed value',
+  'scripts/backfill-india-transit-sky.ts': 'M58 India IST transit sky backfill: reads pg_stat_activity/pg_database_size health metrics and upserts public city coordinates into transit_timezone_places (no personal or sealed table)',
 };
 
 const RAW = /\$(queryRaw|executeRaw)(Unsafe)?\b/;

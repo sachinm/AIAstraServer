@@ -2003,3 +2003,123 @@ export function getPrepBoardSliceSpec(board: 'love' | 'work'): { houses: number[
   const vargas = listEnv(`PREP_SLICE_${key}_VARGAS`, DEFAULTS[board].vargas).filter((v) => /^D\d{1,3}$/.test(v));
   return { houses: [...new Set(houses)], vargas: [...new Set(vargas)] };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Shared transit sky timezone aliasing & anti-crash backfill guardrails (M58).
+// Applies ONLY to horizon-independent planetary transits (`transit_range_skies`); sunrise-dependent `day_tables` and
+// local-lagna `transit_instants` always remain city-exact.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface TransitTimezoneCityAlias {
+  slug: string;
+  label: string;
+  lat: number;
+  lon: number;
+  aliases: string[];
+}
+
+export interface TransitTimezoneAlias {
+  tzId: string;
+  ianaTz: string;
+  utcOffsetHours: number;
+  canonicalPlace: { lat: number; lon: number; tz: number };
+  aliases: string[];
+  cities: TransitTimezoneCityAlias[];
+}
+
+const DEFAULT_TRANSIT_TIMEZONE_ALIASES: readonly TransitTimezoneAlias[] = [
+  {
+    tzId: 'in-ist',
+    ianaTz: 'Asia/Kolkata',
+    utcOffsetHours: 5.5,
+    canonicalPlace: { lat: 18.52, lon: 73.857, tz: 5.5 },
+    aliases: ['india', 'in-ist', 'ist', 'asia/kolkata', 'asia/calcutta'],
+    cities: [
+      {
+        slug: 'pune',
+        label: 'Pune, IN',
+        lat: 18.52,
+        lon: 73.857,
+        aliases: ['pune', 'pune, in', 'pune, india'],
+      },
+      {
+        slug: 'delhi',
+        label: 'Delhi, IN',
+        lat: 28.6139,
+        lon: 77.209,
+        aliases: ['delhi', 'new_delhi', 'new delhi', 'delhi, in', 'new delhi, in', 'delhi, india'],
+      },
+    ],
+  },
+];
+
+/**
+ * Env-driven timezone-to-canonical-sky mapping (`TRANSIT_TIMEZONE_ALIASES`, JSON array of `TransitTimezoneAlias`).
+ * Defaults to India IST (`Asia/Kolkata`, `UTC+5.5`, canonical anchor `18.52,73.86,5.5`) covering Pune and Delhi.
+ */
+export function getTransitTimezoneAliases(env: NodeJS.ProcessEnv = process.env): TransitTimezoneAlias[] {
+  const raw = env.TRANSIT_TIMEZONE_ALIASES?.trim();
+  if (!raw) return DEFAULT_TRANSIT_TIMEZONE_ALIASES.map((a) => ({ ...a, canonicalPlace: { ...a.canonicalPlace }, aliases: [...a.aliases], cities: a.cities.map((c) => ({ ...c, aliases: [...c.aliases] })) }));
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_TRANSIT_TIMEZONE_ALIASES.map((a) => ({ ...a, canonicalPlace: { ...a.canonicalPlace }, aliases: [...a.aliases], cities: a.cities.map((c) => ({ ...c, aliases: [...c.aliases] })) }));
+    const valid: TransitTimezoneAlias[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof item.tzId === 'string' &&
+        typeof item.ianaTz === 'string' &&
+        typeof item.utcOffsetHours === 'number' &&
+        Number.isFinite(item.utcOffsetHours) &&
+        item.canonicalPlace &&
+        typeof item.canonicalPlace.lat === 'number' &&
+        typeof item.canonicalPlace.lon === 'number' &&
+        typeof item.canonicalPlace.tz === 'number'
+      ) {
+        valid.push({
+          tzId: item.tzId.trim(),
+          ianaTz: item.ianaTz.trim(),
+          utcOffsetHours: item.utcOffsetHours,
+          canonicalPlace: {
+            lat: item.canonicalPlace.lat,
+            lon: item.canonicalPlace.lon,
+            tz: item.canonicalPlace.tz,
+          },
+          aliases: Array.isArray(item.aliases) ? item.aliases.map((s: unknown) => String(s).trim().toLowerCase()).filter(Boolean) : [],
+          cities: Array.isArray(item.cities)
+            ? item.cities
+                .filter((c: unknown) => c && typeof c === 'object' && typeof (c as TransitTimezoneCityAlias).slug === 'string')
+                .map((c: TransitTimezoneCityAlias) => ({
+                  slug: c.slug.trim().toLowerCase(),
+                  label: typeof c.label === 'string' ? c.label.trim() : c.slug.trim(),
+                  lat: Number(c.lat),
+                  lon: Number(c.lon),
+                  aliases: Array.isArray(c.aliases) ? c.aliases.map((s) => String(s).trim().toLowerCase()).filter(Boolean) : [c.slug.trim().toLowerCase()],
+                }))
+                .filter((c: TransitTimezoneCityAlias) => Number.isFinite(c.lat) && Number.isFinite(c.lon))
+            : [],
+        });
+      }
+    }
+    if (valid.length > 0) return valid;
+  } catch {
+    // malformed JSON falls back to built-in defaults
+  }
+  return DEFAULT_TRANSIT_TIMEZONE_ALIASES.map((a) => ({ ...a, canonicalPlace: { ...a.canonicalPlace }, aliases: [...a.aliases], cities: a.cities.map((c) => ({ ...c, aliases: [...c.aliases] })) }));
+}
+
+/** Abort backfill if `pg_stat_activity` active connections reach or exceed this (`TRANSIT_BACKFILL_MAX_ACTIVE_CONNS`, 10..95, default 70). */
+export function getTransitBackfillMaxActiveConns(): number {
+  return parseClampedIntEnv('TRANSIT_BACKFILL_MAX_ACTIVE_CONNS', 70, 10, 95);
+}
+
+/** Cooldown pause between serial backfill writes (`TRANSIT_BACKFILL_PAUSE_MS`, 0..60000, default 1500 ms). */
+export function getTransitBackfillPauseMs(): number {
+  return parseClampedIntEnv('TRANSIT_BACKFILL_PAUSE_MS', 1500, 0, 60_000);
+}
+
+/** Abort backfill if total DB size reaches or exceeds this (`TRANSIT_BACKFILL_MAX_DB_MB`, 100..10000, default 600 MB). */
+export function getTransitBackfillMaxDbMb(): number {
+  return parseClampedIntEnv('TRANSIT_BACKFILL_MAX_DB_MB', 600, 100, 10_000);
+}

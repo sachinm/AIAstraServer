@@ -38,6 +38,7 @@ export interface SkyJobOptions {
   from: string;
   to: string;
   step: SkyStep;
+  planets?: TransitRangeOptions['planets'];
   /** Report what would be fetched and call nothing */
   dryRun?: boolean;
 }
@@ -53,7 +54,7 @@ export async function extendSharedSky(place: AtPlace, job: SkyJobOptions, deps: 
   const report: SkyJobReport = { chunks: [], engineCalls: 0 };
   const repo = await repoOf(deps);
   for (const c of yearChunks(job.from, job.to)) {
-    const opts: TransitRangeOptions = { ...c, step: job.step };
+    const opts: TransitRangeOptions = { ...c, step: job.step, ...(job.planets ? { planets: job.planets } : {}) };
     if (job.dryRun) {
       const hit = await repo.getRange(rangeKey(opts, place)).catch(() => null);
       report.chunks.push({ ...c, state: hit ? 'cached' : 'missing' });
