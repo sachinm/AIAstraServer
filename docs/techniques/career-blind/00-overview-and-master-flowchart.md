@@ -21,7 +21,7 @@ This specification suite codifies the exact **ingredients, hard-gate requirement
 
 ## 2. Modular Suite Map (Common Foundation vs. Separate Techniques)
 
-Everything shared across career readings lives in **Part A (`00`–`04`)**. Everything unique to a specific user question or astrological method lives in **Part B (`05`–`08`)**.
+Everything shared across career readings lives in **Part A (`00`–`04`)**. Everything unique to a specific user question or astrological method lives in **Part B (`05`–`08`)**. The canonical unified master specification that supersedes per-person branching lives in **Part C (`09`)**.
 
 ### Part A — Common Reusable Foundation
 
@@ -41,6 +41,12 @@ Everything shared across career readings lives in **Part A (`00`–`04`)**. Ever
 | [`06-technique-monthly-7system-career-forecast.md`](./06-technique-monthly-7system-career-forecast.md) | `career.monthly_7system_forecast` | **13-Month Multi-System Career Forecast (`a/b/c`)** | Month-by-month `0–100%` probability matrix for Promotion, Job Change, and Best Time to Look across all 7 overlaid clocks (`Transits`, `TP`, `Chaturaseethi Sama`, `Vimshottari`, `Narayana`, `Kaala`/`Kalachakra`, `Yogini`). |
 | [`07-technique-weekly-56week-tactical-career-forecast.md`](./07-technique-weekly-56week-tactical-career-forecast.md) | `career.weekly_56week_tactical` | **56-Week Tactical Career Decision Engine (`W01–W56`)** | Canonical 56-week table with weekly `0–100%` likelihood bands, strict Mode separation (**Outreach/Interviewing** vs. **Offer/Signing/Joining** vs. **Hold/Caution**), L4 boundary disclosure, and 10 inflection clusters. |
 | [`08-technique-method5-tajaka-varshaphala-sahams.md`](./08-technique-method5-tajaka-varshaphala-sahams.md) | `career.method5_tajaka_varshaphala` | **Method 5: Tajaka Varshaphala + Sahams + Mudda/Patyayini** | Dual Solar-Return engine (`VP(Y)` vs. `VP(Y+1)`), Muntha/Varshesha, 36 Sahams, `Mudda x Patyayini` convergence, and **"Blocked / Cancelled Deal" (`Radda` / `Manahoo` / `Easarapha`) Veto Filter**. |
+
+### Part C — Unified Adaptive Master Engine (`09`)
+
+| File | Proposed Technique ID | Status | What It Unifies |
+|---|---|---|---|
+| [`09-unified-adaptive-blind-career-engine.md`](./09-unified-adaptive-blind-career-engine.md) | `career.unified_adaptive_blind_engine` | `planned` | **100% self-contained blind-execution master engine** unifying `05`–`08` via 7 deterministic Decision Branches (`B1`–`B7`: BTR Cusp Guard + 3-Event Quiz, 9-System Conditional Dasha Router, Age-36 D9 Gate, 12-Lagna + 5-Ref + Step 3a + 5 Avasthas, Blind Archetype Auto-Router, Dual-Model Scoring, Vitality/Hurricane Gate) plus **Stage 4.5 `career.ensemble_arbiter`** (`0.55/0.45` vs. `0.65/0.35` fusion and 6 verdict states). |
 
 ---
 
@@ -88,7 +94,10 @@ flowchart TD
         T06["Tech 06: Monthly 7-System — 13-Month Matrix a/b/c + Tier 1/2/3 Search Windows"]
         T07["Tech 07: Weekly 56-Week — W01..W56 Bands + Outreach vs Offer Mode Split"]
         T08["Tech 08: Method 5 Tajaka — Sahams + Mudda x Patyayini + Radda/Manahoo Veto"]
+        T09["Stage 4.5 (Tech 09): career.ensemble_arbiter — Fuse Model A + Model B + B1..B7 -> Tier S / Divergent / Hold"]
     end
+
+> **Unification Note (`09`):** For production and blind-execution runs, [`09-unified-adaptive-blind-career-engine.md`](./09-unified-adaptive-blind-career-engine.md) (`career.unified_adaptive_blind_engine`) executes Stages `0`–`6` in one self-contained adaptive pipeline, adding `B1`–`B7` dynamic routing and Stage `4.5` `career.ensemble_arbiter` over the shared Stage `3` workers.
 
     S4 --> S5
 
@@ -116,18 +125,18 @@ flowchart TD
 
 A core engineering principle from `AGENTS.md` (*Board and technique machinery §1: Sub-techniques run once; areas select*) is that expensive chart extraction and natal synthesis must **never** be recomputed per question. The table below shows exactly which shared agents/pieces are reused across techniques `05`–`08`.
 
-| Shared Reusable Agent / Piece | Execution Type | Cache Scope / Validity Window | Tech 05 (Past Events & Charter) | Tech 06 (Monthly 7-Sys) | Tech 07 (Weekly 56-Wk) | Tech 08 (Method 5 Tajaka) |
-|---|---|---|---|---|---|---|
-| `shared.blind_data_extractor` | Deterministic Code | Per `(kundli_id, horizon, mode)` | Required (Past + Future) | Required (13-Month) | Required (396-Day Daily) | Required (Dual VP + Daily) |
-| `piece.guard.withhold_and_blind` | Deterministic Code | Inline every run | Required | Required | Required | Required |
-| `shared.system_selector` | Deterministic Code | `natal` (`digest_version`) | Required | Required | Required | Required (Tajaka Profile) |
-| `shared.natal_career_architect` | Code + Cached LLM | `natal` (`digest_version`) | **Reused (100%)** | **Reused (100%)** | **Reused (100%)** | **Reused (Natal Anchor)** |
-| `shared.dasha_charter_matrix` | Deterministic Code | `natal` + `as_of_year` | **Reused (Full Charter)** | **Reused (Active MDs)** | **Reused (Active MDs)** | Optional Context Only |
-| `shared.annual_return_analyst` | Code + Cached LLM | `annual` (TP/VP year) | Reused (TP/VP Milestones) | Reused (`TP26/27` + `VP` ctx) | Reused (`TP26/27` + `VP` ctx) | **Primary Engine (`VP26/27`)** |
-| `shared.transit_calendar_builder` | Deterministic Code | `transit` / `horizon` | Reused (Slow 1996–2032) | Reused (Daily/Monthly) | **Reused (396-Day Daily)** | **Reused (Saham/Varsha Hits)** |
-| `shared.convergence_scorer` | Deterministic Code | `dasha` / `horizon` | Retro Peak Variant | Monthly 7-Sys Variant | Weekly 56-Wk Variant | Tajaka Veto Variant |
-| `shared.behavioral_playbook_synth` | Cached LLM | `natal` + `horizon` | **Reused (4-Tier + Hurricane)** | **Reused (4-Tier + Risk)** | **Reused (4-Tier + Clusters)** | **Reused (4-Tier + Radda)** |
-| `shared.blind_gate_verifier` | Code (G1) + LLM (G2) | Every Run (Uncached QA) | Required | Required | Required | Required |
+| Shared Reusable Agent / Piece | Execution Type | Cache Scope / Validity Window | Tech 05 (Past Events & Charter) | Tech 06 (Monthly 7-Sys) | Tech 07 (Weekly 56-Wk) | Tech 08 (Method 5 Tajaka) | Tech 09 (Unified Adaptive) |
+|---|---|---|---|---|---|---|---|
+| `shared.blind_data_extractor` | Deterministic Code | Per `(kundli_id, horizon, mode)` | Required (Past + Future) | Required (13-Month) | Required (396-Day Daily) | Required (Dual VP + Daily) | **Required (`career.blind_extractor`, 9 tables + `GAP-1`/`GAP-6`)** |
+| `piece.guard.withhold_and_blind` | Deterministic Code | Inline every run | Required | Required | Required | Required | **Required (Strip + `BANNED_RE` + `FATALISM_RE`)** |
+| `shared.system_selector` | Deterministic Code | `natal` (`digest_version`) | Required | Required | Required | Required (Tajaka Profile) | **Required (`career.system_selector`: `B1`–`B5` routing)** |
+| `shared.natal_career_architect` | Code + Cached LLM | `natal` (`digest_version`) | **Reused (100%)** | **Reused (100%)** | **Reused (100%)** | **Reused (Natal Anchor)** | **Reused (`career.natal_architect` + `B4` 5-Ref + Step 3a)** |
+| `shared.dasha_charter_matrix` | Deterministic Code | `natal` + `as_of_year` | **Reused (Full Charter)** | **Reused (Active MDs)** | **Reused (Active MDs)** | Optional Context Only | **Reused (`career.dasha_charter` + `B7` Hurricane)** |
+| `shared.annual_return_analyst` | Code + Cached LLM | `annual` (TP/VP year) | Reused (TP/VP Milestones) | Reused (`TP26/27` + `VP` ctx) | Reused (`TP26/27` + `VP` ctx) | **Primary Engine (`VP26/27`)** | **Reused (`career.annual_return`: TP + Dual-VP Raw Tajaka)** |
+| `shared.transit_calendar_builder` | Deterministic Code | `transit` / `horizon` | Reused (Slow 1996–2032) | Reused (Daily/Monthly) | **Reused (396-Day Daily)** | **Reused (Saham/Varsha Hits)** | **Reused (`career.transit_calendar`: Daily + DT + Saham ±3°)** |
+| `shared.convergence_scorer` | Deterministic Code | `dasha` / `horizon` | Retro Peak Variant | Monthly 7-Sys Variant | Weekly 56-Wk Variant | Tajaka Veto Variant | **`career.convergence_scorer` (Model A + B) + `career.ensemble_arbiter` (Stage 4.5)** |
+| `shared.behavioral_playbook_synth` | Cached LLM | `natal` + `horizon` | **Reused (4-Tier + Hurricane)** | **Reused (4-Tier + Risk)** | **Reused (4-Tier + Clusters)** | **Reused (4-Tier + Radda)** | **Reused (`career.playbook_synth`: `W01–W57`/`W53` + 4-Tier + `B7`)** |
+| `shared.blind_gate_verifier` | Code (G1) + LLM (G2) | Every Run (Uncached QA) | Required | Required | Required | Required | **Required (`career.blind_gate_verifier`: `G1-1..G1-7` + `E1..E4`)** |
 
 > **Key Takeaway:** Across all four readings for the same person, **`shared.natal_career_architect`**, **`shared.system_selector`**, and **`shared.dasha_charter_matrix`** run **once** and serve all four techniques from cache. Only the horizon-specific extraction slice, convergence scorer variant, and final QA verification vary by technique.
 
