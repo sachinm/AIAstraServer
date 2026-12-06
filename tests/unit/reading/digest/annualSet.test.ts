@@ -37,14 +37,14 @@ function memRepo(): ChartDataRepo & { rows: Map<string, StoredRow> } {
 beforeEach(() => clearChartDataCaches());
 
 describe('annual set', () => {
-  it('ten years back and ahead, nearest first; 10 keys a year (TP and VP in D1, D9, D10, and four year tables)', () => {
+  it('ten years back and ahead, nearest first; 11 keys a year (TP and VP in D1, D9, D10, and five year tables including tajaka)', () => {
     expect(annualYears(2026)).toEqual([2026, 2027, 2025, 2028, 2024, 2029, 2023, 2030, 2022, 2031, 2021, 2032, 2020, 2033, 2019, 2034, 2018, 2035, 2017, 2036, 2016]);
     const keys = annualSetKeys(2026);
-    expect(keys).toHaveLength(21 * 10);
-    expect(keys.slice(0, 10)).toEqual([
+    expect(keys).toHaveLength(21 * 11);
+    expect(keys.slice(0, 11)).toEqual([
       'annual.tithi_pravesha@2026', 'annual.tithi_pravesha@2026;divisional_chart_factor=9', 'annual.tithi_pravesha@2026;divisional_chart_factor=10',
       'annual.varsha@2026', 'annual.varsha@2026;divisional_chart_factor=9', 'annual.varsha@2026;divisional_chart_factor=10',
-      'annual.tithi_pravesha_dasha@2026', 'annual.mudda@2026', 'annual.patyayini@2026', 'annual.sahams@2026',
+      'annual.tithi_pravesha_dasha@2026', 'annual.mudda@2026', 'annual.patyayini@2026', 'annual.sahams@2026', 'annual.tajaka@2026',
     ]);
   });
 
@@ -54,7 +54,7 @@ describe('annual set', () => {
     const fetcher = async (_req: unknown, type: string, extra: Record<string, unknown>) => (calls.push({ type, extra }), { ok: true });
     const a = await ensureAnnualSet({ repo, fetcher }, 'k1', { year: 2026, maxCalls: 6, concurrency: 1 });
     expect(calls).toHaveLength(6);
-    expect(a).toMatchObject({ wanted: 210, present: 0, requested: 6, fetched: 6, failed: 0, remaining: 204 });
+    expect(a).toMatchObject({ wanted: 231, present: 0, requested: 6, fetched: 6, failed: 0, remaining: 225 });
     // the year and the divisional chart go to the engine as the store sends them
     expect(calls[0]).toEqual({ type: 'annual.tithi_pravesha', extra: { year: 2026 } });
     expect(calls[1]).toEqual({ type: 'annual.tithi_pravesha', extra: { year: 2026, params: { divisional_chart_factor: 9 } } });
@@ -62,7 +62,7 @@ describe('annual set', () => {
 
     const b = await ensureAnnualSet({ repo, fetcher }, 'k1', { year: 2026, maxCalls: 6, concurrency: 1 });
     expect(calls).toHaveLength(12);
-    expect(b).toMatchObject({ present: 6, requested: 6, remaining: 198 });
+    expect(b).toMatchObject({ present: 6, requested: 6, remaining: 219 });
     expect(calls[6]!.type).toBe('annual.tithi_pravesha_dasha');
     expect(calls[6]!.extra).toEqual({ year: 2026, params: { system: 'tithi_ashtottari' } });
   });
@@ -72,9 +72,9 @@ describe('annual set', () => {
     let n = 0;
     const r0 = await ensureAnnualSet({ repo, fetcher: async () => (n++, {}) }, 'k1', { year: 2026, maxCalls: 0 });
     expect(n).toBe(0);
-    expect(r0).toMatchObject({ requested: 0, remaining: 210 });
+    expect(r0).toMatchObject({ requested: 0, remaining: 231 });
     const r1 = await ensureAnnualSet({ repo, fetcher: async () => { throw new Error('engine down'); } }, 'k1', { year: 2026, maxCalls: 2, concurrency: 1 });
-    expect(r1).toMatchObject({ requested: 2, fetched: 0, failed: 2, remaining: 210, yearsCompleted: [] });
+    expect(r1).toMatchObject({ requested: 2, fetched: 0, failed: 2, remaining: 231, yearsCompleted: [] });
   });
 
   it('failed rows back off for six hours, then are tried again', async () => {
@@ -98,8 +98,8 @@ describe('annual set', () => {
     const fetcher = async () => ({ ok: true });
     const a = await ensureAnnualSet({ repo, fetcher }, 'k1', { year: 2026, maxCalls: 6, concurrency: 1 });
     expect(a.yearsCompleted).toEqual([]);
-    const b = await ensureAnnualSet({ repo, fetcher }, 'k1', { year: 2026, maxCalls: 24, concurrency: 1 });
-    // keys 7..30: finishes 2026 (keys 1-10), 2027 (11-20) and 2025 (21-30)
+    const b = await ensureAnnualSet({ repo, fetcher }, 'k1', { year: 2026, maxCalls: 27, concurrency: 1 });
+    // keys 7..33: finishes 2026 (keys 1-11), 2027 (12-22) and 2025 (23-33)
     expect(b.yearsCompleted).toEqual([2026, 2027, 2025]);
     const c = await ensureAnnualSet({ repo, fetcher }, 'k1', { year: 2026, maxCalls: 0 });
     expect(c.yearsCompleted).toEqual([]);

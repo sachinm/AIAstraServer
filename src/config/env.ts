@@ -2123,3 +2123,22 @@ export function getTransitBackfillPauseMs(): number {
 export function getTransitBackfillMaxDbMb(): number {
   return parseClampedIntEnv('TRANSIT_BACKFILL_MAX_DB_MB', 600, 100, 10_000);
 }
+
+/** Default forward horizon in years for `transit_contacts` pulls (`TRANSIT_CONTACTS_HORIZON_YEARS`, 1..10, default 5). */
+export function getTransitContactsHorizonYears(): number {
+  return parseClampedIntEnv('TRANSIT_CONTACTS_HORIZON_YEARS', 5, 1, 10);
+}
+
+/** Special degree-bearing natal points requested in `transit_contacts` (`TRANSIT_CONTACTS_SPECIAL_POINTS`, default `GL,SL`). */
+export function getTransitContactsSpecialPoints(): Array<'GL' | 'SL' | 'HL'> {
+  const allowed = new Set(['GL', 'SL', 'HL']);
+  const raw = process.env.TRANSIT_CONTACTS_SPECIAL_POINTS;
+  if (raw === undefined) return ['GL', 'SL'];
+  if (!raw.trim()) return [];
+  return [...new Set(raw.split(',').map((s) => s.trim().toUpperCase()).filter((s): s is 'GL' | 'SL' | 'HL' => allowed.has(s)))];
+}
+
+/** Default forward horizon in years for 9-planet daily transit overlays (`DAILY_OVERLAY_HORIZON_YEARS`, 1..10, default 5). */
+export function getDailyOverlayHorizonYears(): number {
+  return parseClampedIntEnv('DAILY_OVERLAY_HORIZON_YEARS', 5, 1, 10);
+}

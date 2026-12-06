@@ -141,7 +141,7 @@ export interface EphemerisRepo {
   getRange(key: RangeKey): Promise<CachedRow<TransitRangePayload> | null>;
   putRange(key: RangeKey, place: AtPlace, row: { payload: TransitRangePayload; calcVersion: string | null }): Promise<void>;
   getOverlay(key: OverlayKey): Promise<CachedRow<unknown> | null>;
-  putOverlay(key: OverlayKey, row: { from: string; to: string; payload: unknown; calcVersion: string | null }): Promise<void>;
+  putOverlay(key: OverlayKey, row: { from: string; to: string; payload: unknown; calcVersion: string | null; overwrite?: boolean }): Promise<void>;
 }
 
 function calcVersionOf(payload: unknown): string | null {
@@ -189,8 +189,21 @@ export function prismaEphemerisRepo(prisma: PrismaClient): EphemerisRepo {
     },
     async putOverlay(k, row) {
       const payload = await sealParam('kundli_transit_overlays', 'payload', row.payload ?? null, { kundliId: k.kundliId });
+      const hash = sourceHash(row.payload);
+      if (row.overwrite) {
+        await prisma.$executeRaw`INSERT INTO "kundli_transit_overlays" ("kundli_id", "kind", "params_key", "from_date", "to_date", "calc_version", "source_hash", "payload")
+          VALUES (${k.kundliId}, ${k.kind}, ${k.paramsKey}, ${row.from}::date, ${row.to}::date, ${row.calcVersion}, ${hash}, ${JSON.stringify(payload)}::jsonb)
+          ON CONFLICT ("kundli_id", "kind", "params_key") DO UPDATE SET
+            "from_date" = EXCLUDED."from_date",
+            "to_date" = EXCLUDED."to_date",
+            "calc_version" = EXCLUDED."calc_version",
+            "source_hash" = EXCLUDED."source_hash",
+            "payload" = EXCLUDED."payload",
+            "fetched_at" = NOW()`;
+        return;
+      }
       await prisma.$executeRaw`INSERT INTO "kundli_transit_overlays" ("kundli_id", "kind", "params_key", "from_date", "to_date", "calc_version", "source_hash", "payload")
-        VALUES (${k.kundliId}, ${k.kind}, ${k.paramsKey}, ${row.from}::date, ${row.to}::date, ${row.calcVersion}, ${sourceHash(row.payload)}, ${JSON.stringify(payload)}::jsonb)
+        VALUES (${k.kundliId}, ${k.kind}, ${k.paramsKey}, ${row.from}::date, ${row.to}::date, ${row.calcVersion}, ${hash}, ${JSON.stringify(payload)}::jsonb)
         ON CONFLICT ("kundli_id", "kind", "params_key") DO NOTHING`;
     },
   };
@@ -298,9 +311,14 @@ export async function getSharedRange(opts: TransitRangeOptions, place: AtPlace, 
 // ------------------------------------------------------------------------------------------ per-kundli overlay
 
 /** The key under which a kundli's own range/contacts answer is stored. */
-export function overlayParamsKey(opts: { from: string; to: string; planets?: readonly string[]; orb?: number; step?: 'month' | 'day' }): string {
+export function overlayParamsKey(opts: { from: string; to: string; planets?: readonly string[]; orb?: number; step?: 'month' | 'day'; specialPoints?: readonly string[] }): string {
   const base = [opts.from, opts.to, [...new Set(opts.planets ?? [])].sort().join(','), opts.orb ?? ''].join('|');
-  return opts.step === 'day' ? `${base}|day` : base;
+  const withStep = opts.step === 'day' ? `${base}|day` : base;
+  if (opts.specialPoints !== undefined) {
+    const sp = [...new Set(opts.specialPoints)].sort().join(',');
+    return `${withStep}|sp=${sp}`;
+  }
+  return withStep;
 }
 
 /**
@@ -311,22 +329,26 @@ export function overlayParamsKey(opts: { from: string; to: string; planets?: rea
 export async function getKundliOverlay<T>(
   kundliId: string,
   kind: OverlayKind,
-  span: { from: string; to: string; planets?: readonly string[]; orb?: number; step?: 'month' | 'day' },
+  span: { from: string; to: string; planets?: readonly string[]; orb?: number; step?: 'month' | 'day'; specialPoints?: readonly string[] },
   fetchFromRadha: () => Promise<T>,
-  deps: EphemerisDeps = {},
+  deps: EphemerisDeps & { forceRefresh?: boolean; minCalcVersion?: string } = {},
 ): Promise<{ payload: T; source: 'cache' | 'radha' }> {
   const key: OverlayKey = { kundliId, kind, paramsKey: overlayParamsKey(span) };
   const repo = deps.repo ?? (await defaultRepo());
   let stored = true;
-  try {
-    const hit = await repo.getOverlay(key);
-    if (hit) return { payload: hit.payload as T, source: 'cache' };
-  } catch (err) {
-    stored = false;
-    warnStore(err, 'read overlay');
+  if (!deps.forceRefresh) {
+    try {
+      const hit = await repo.getOverlay(key);
+      const stale = Boolean(deps.minCalcVersion && (!hit?.calcVersion || Number(hit.calcVersion) < Number(deps.minCalcVersion)));
+      if (hit && !stale) return { payload: hit.payload as T, source: 'cache' };
+    } catch (err) {
+      stored = false;
+      warnStore(err, 'read overlay');
+    }
   }
   const payload = await coalesce(`o|${kundliId}|${kind}|${key.paramsKey}`, fetchFromRadha);
-  if (stored) await repo.putOverlay(key, { from: span.from, to: span.to, payload, calcVersion: calcVersionOf(payload) }).catch((err) => warnStore(err, 'write overlay'));
+  const overwrite = Boolean(deps.forceRefresh || deps.minCalcVersion);
+  if (stored) await repo.putOverlay(key, { from: span.from, to: span.to, payload, calcVersion: calcVersionOf(payload), overwrite }).catch((err) => warnStore(err, 'write overlay'));
   return { payload, source: 'radha' };
 }
 
