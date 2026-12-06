@@ -12,17 +12,22 @@ import type { ChartDataRepo, RadhaFetcher } from './store.js';
 
 export const TRANSIT_CONTACTS_TYPE = 'transit_contacts';
 /** Radha's transit planet codes (transit_contacts_export.TRANSIT_PLANETS) */
-export const CONTACT_PLANETS = ['Ma', 'Ju', 'Sa', 'Ra', 'Ke'] as const;
+export const CONTACT_PLANETS = ['Ma', 'Ju', 'Sa', 'Ra', 'Ke', 'Su', 'Mo', 'Me', 'Ve'] as const;
 export type ContactPlanet = (typeof CONTACT_PLANETS)[number];
+/** Degree-bearing special natal lagnas supported by Radha's `transit_contacts` (`calc_version >= 3`). */
+export const CONTACT_SPECIAL_POINTS = ['GL', 'SL', 'HL'] as const;
+export type ContactSpecialPoint = (typeof CONTACT_SPECIAL_POINTS)[number];
 
 export interface TransitContactsOptions {
-  /** 'YYYY-MM-DD', birth-place local; at most 3660 days apart (Radha's limit) */
+  /** 'YYYY-MM-DD', birth-place local; at most 3660 days apart (Radha's limit; 400 days if Moon included) */
   from: string;
   to: string;
   /** Degrees, 0.5..5; Radha's default is 2 */
   orb?: number;
   /** Default (Radha): Sa, Ju, Ra, Ke */
   planets?: ContactPlanet[];
+  /** Degree-bearing special natal lagnas (GL, SL, HL); pass [] to omit. Default (Radha): GL, SL. */
+  specialPoints?: ContactSpecialPoint[];
 }
 
 export interface TransitContactsDeps {
@@ -57,7 +62,9 @@ export interface TransitContactsPayload {
   to: string;
   orb: number;
   planets: string[];
-  natal_points?: Array<{ code: string; name: string; sign: string; sign_index: number; longitude: number; house: number }>;
+  special_points?: string[];
+  arudha_lagna?: { code: string; name: string; sign: string; sign_index: number; house: number; precision?: string };
+  natal_points?: Array<{ code: string; name: string; sign: string; sign_index: number; longitude: number; house: number; kind?: string }>;
   contacts: RadhaContact[];
 }
 
@@ -70,6 +77,7 @@ export function transitContactsParams(opts: TransitContactsOptions): Record<stri
   const params: Record<string, unknown> = { from: opts.from, to: opts.to };
   if (opts.orb != null) params.orb = opts.orb;
   if (opts.planets?.length) params.planets = [...opts.planets];
+  if (opts.specialPoints !== undefined) params.special_points = [...opts.specialPoints];
   return params;
 }
 
