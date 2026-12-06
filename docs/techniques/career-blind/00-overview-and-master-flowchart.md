@@ -47,6 +47,7 @@ Everything shared across career readings lives in **Part A (`00`–`04`)**. Ever
 | File | Proposed Technique ID | Status | What It Unifies |
 |---|---|---|---|
 | [`09-unified-adaptive-blind-career-engine.md`](./09-unified-adaptive-blind-career-engine.md) | `career.unified_adaptive_blind_engine` | `planned` | **100% self-contained blind-execution master engine** unifying `05`–`08` via 7 deterministic Decision Branches (`B1`–`B7`: BTR Cusp Guard + 3-Event Quiz, 9-System Conditional Dasha Router, Age-36 D9 Gate, 12-Lagna + 5-Ref + Step 3a + 5 Avasthas, Blind Archetype Auto-Router, Dual-Model Scoring, Vitality/Hurricane Gate) plus **Stage 4.5 `career.ensemble_arbiter`** (`0.55/0.45` vs. `0.65/0.35` fusion and 6 verdict states). |
+| [`11-reproduction-blueprint-sumit-blind-career-reading.md`](./11-reproduction-blueprint-sumit-blind-career-reading.md) | *(Operational Runbook)* | `built` | **Forensic reproduction blueprint** of the live `sumit_blind_career_reading.md` run: exact inherited system context, verbatim user/task prompt, 7 Prisma queries, 5-stage progressive compression funnel (`146.8 MB -> ~130 KB`), exact step/token trace (`92.1%` cache hit), and copy-paste parameterized template for any `kundli_id`. |
 
 ---
 
