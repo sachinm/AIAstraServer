@@ -1598,8 +1598,8 @@ gap or overlap per planet, and no stay disagrees with the sky's sign on any date
 - **P1 · in progress (removed in code 2026-12-25, not deployed) · The old login-time Gemini cache stored every person's chart for 7 days and billed storage every hour.**
   Done so far (`docs/change-log/23-gemini-7-day-cache-removed-2026-12-25.md`): live Lambda `GEMINI_CACHE_ENABLED=0`
   (2026-12-25 21:25 UTC), the two stored charts deleted at Gemini (19,656 and 19,618 tokens, the only caches on the
-  key), `geminiCacheService.ts` and its callers deleted, the reading cache capped at 45 minutes
-  (`MAX_CACHE_LIFE_MS`). Left: commit and deploy the code; decide on the DynamoDB table `aiastra-gemini-cache` and the
+  key), `geminiCacheService.ts` and its callers deleted, the reading cache fixed at 30 minutes and never renewed
+  (`MAX_CACHE_LIFE_MS`, commits `320a50f` and the one after). Left: commit and deploy the code; decide on the DynamoDB table `aiastra-gemini-cache` and the
   unused Lambda variables `GEMINI_CACHE_TABLE`, `GEMINI_CACHE_TTL_SECONDS`; confirm on the bill that 26 Dec onward has
   no storage line. Delete this item when deployed. What was found:
   `src/services/geminiCacheService.ts` `ensureGeminiCacheForUser` runs on login, signup, profile completion and kundli
