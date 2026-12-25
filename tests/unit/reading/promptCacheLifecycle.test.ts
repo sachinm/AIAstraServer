@@ -108,9 +108,40 @@ describe('LLM cache lifecycle', () => {
     const patch = calls.find((c) => c.method === 'PATCH')!;
     expect(patch.path).toMatch(new RegExp(`/${name}$`));
     expect(patch.search).toContain('updateMask=ttl');
-    expect(patch.body).toEqual({ ttl: '1800s' });
+    expect(patch.body).toEqual({ ttl: '1700s' }); // 45 min after creation is the limit: 2700 s - 1000 s
     expect(reg.rows.get(name)!.expiresAt.getTime()).toBeGreaterThan(before);
     expect(cacheStats.extended).toBe(1);
+  });
+
+  it('no cache lives past 45 minutes: extensions stop at created + 45 min and a longer TTL setting is capped', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.now();
+    const name = await createOne();
+    vi.setSystemTime(t0 + 1000_000); // extended to t0 + 2700 s
+    expect(ask()).toBe(name);
+    await settlePromptCache();
+    expect(reg.rows.get(name)!.expiresAt.getTime()).toBeLessThanOrEqual(t0 + 2700_000 + 1000);
+    vi.setSystemTime(t0 + 2500_000); // 200 s left, nothing more to give
+    expect(ask()).toBe(name);
+    await settlePromptCache();
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    expect(reg.rows.get(name)!.expiresAt.getTime()).toBeLessThanOrEqual(t0 + 2700_000 + 1000);
+    vi.setSystemTime(t0 + 2700_000);
+    expect(ask()).toBeNull(); // expired: the next uses make a new one
+
+    clearPromptCache();
+    calls.length = 0;
+    process.env.READING_EXPLICIT_CACHE_TTL_SECONDS = '604800';
+    await createOne();
+    expect(calls.find((c) => c.method === 'POST')!.body.ttl).toBe('2700s');
+  });
+
+  it('the sweeper deletes any cache older than 45 minutes, whatever its name or registry row', async () => {
+    seedCache('cachedContents/old7d', 'aiastra-0123456789abcdef', 50 * 60_000); // the removed 7-day login cache's naming
+    seedCache('cachedContents/other', 'someone-else', 10 * 60_000);
+    await sweepLlmCaches();
+    expect(store.has('cachedContents/old7d')).toBe(false);
+    expect(store.has('cachedContents/other')).toBe(true);
   });
 
   it('a second instance adopts the live registry row instead of creating another cache', async () => {
@@ -148,13 +179,13 @@ describe('LLM cache lifecycle', () => {
     const now = Date.now();
     seedCache('cachedContents/idle', 'aiastra:idle', 3600_000);
     await reg.record(row({ name: 'cachedContents/idle', lastUsedAt: new Date(now - 40 * 60_000) }));
-    seedCache('cachedContents/fresh', 'aiastra:fresh', 3600_000);
+    seedCache('cachedContents/fresh', 'aiastra:fresh', 20 * 60_000);
     await reg.record(row({ name: 'cachedContents/fresh' }));
     await reg.record(row({ name: 'cachedContents/expired', expiresAt: new Date(now - 1000) }));
     seedCache('cachedContents/orphan', 'aiastra:orphan', 10 * 60_000);
     seedCache('cachedContents/young-orphan', 'aiastra:young', 60_000); // its row may still be on the way
-    seedCache('cachedContents/foreign', 'someone-else', 3600_000);
-    seedCache('cachedContents/unnamed', undefined, 3600_000);
+    seedCache('cachedContents/foreign', 'someone-else', 20 * 60_000); // under 45 minutes: not ours, left alone
+    seedCache('cachedContents/unnamed', undefined, 20 * 60_000);
     const out = await sweepLlmCaches();
     expect(out).toMatchObject({ idleDeleted: 1, expiredMarked: 1, orphansDeleted: 1, failed: 0, reconciled: true });
     expect([...store.keys()].sort()).toEqual(['cachedContents/foreign', 'cachedContents/fresh', 'cachedContents/unnamed', 'cachedContents/young-orphan']);

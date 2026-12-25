@@ -19,7 +19,6 @@ vi.mock('../../../src/services/kundliQueueService.js', () => ({
   },
   processKundliSyncQueue: async () => undefined,
 }));
-vi.mock('../../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: async () => undefined }));
 
 import { ownProfileFields, updateProfile } from '../../../src/services/profileService.js';
 import { encrypt } from '../../../src/lib/encrypt.js';

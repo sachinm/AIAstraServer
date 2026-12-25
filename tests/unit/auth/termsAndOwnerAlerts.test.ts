@@ -76,7 +76,6 @@ vi.mock('../../../src/services/kundliQueueService.js', async () => {
   const actual = await vi.importActual<any>('../../../src/services/kundliQueueService.js');
   return { ...actual, enqueueKundliSync: async () => undefined, processKundliSyncQueue: async () => undefined };
 });
-vi.mock('../../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: async () => undefined }));
 process.env.JWT_SECRET = 'unit-test-jwt-secret-at-least-32-characters';
 vi.mock('../../../src/lib/encrypt.js', () => ({
   encrypt: (plain: string | null) => (plain ? `enc:${plain}` : null),

@@ -18,7 +18,6 @@ vi.mock('@aws-sdk/client-lambda', () => ({
     }
   },
 }));
-vi.mock('../../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: vi.fn(async () => undefined) }));
 const facts = vi.hoisted(() => ({ buildFactsForKundli: vi.fn(async (_prisma: unknown, kundliId: string): Promise<Record<string, unknown>> => ({ status: 'ready', kundliId })) }));
 vi.mock('../../../src/reading/data/factsBuilder.js', () => ({ scheduleFactsBuild: vi.fn(), buildFactsForKundli: facts.buildFactsForKundli }));
 const queue = vi.hoisted(() => ({ processKundliSyncQueue: vi.fn(async () => undefined) }));
@@ -37,7 +36,6 @@ import {
   scheduleKundliSync,
   sweepWantList,
 } from '../../../src/services/kundliSyncWorker.js';
-import { ensureGeminiCacheForUser } from '../../../src/services/geminiCacheService.js';
 import { BUILTIN_CHART_TYPES, type ChartTypeRow } from '../../../src/reading/chartData/catalog.js';
 import { registrationPlan } from '../../../src/reading/chartData/registration.js';
 import { clearChartDataCaches, type ChartDataRepo, type FetchResult, type RowKey, type StoredRow } from '../../../src/reading/chartData/store.js';
@@ -57,7 +55,6 @@ beforeEach(() => {
   lambda.inputs.length = 0;
   queue.processKundliSyncQueue.mockClear();
   facts.buildFactsForKundli.mockClear();
-  vi.mocked(ensureGeminiCacheForUser).mockClear();
   clearChartDataCaches();
 });
 
@@ -335,15 +332,12 @@ describe('runKundliSync', () => {
     expect(calls).toHaveLength(12);
     expect(kundli.queue_status).toBe('completed'); // chat opened after the gate
     expect(kundli.queue_started_at).toBeNull(); // lease released for the re-invoked run
-    expect(ensureGeminiCacheForUser).toHaveBeenCalledTimes(1);
 
     const second = await runKundliSync({ prisma, queue: { chart: { repo, fetcher } }, maxMs: 11_500, invoke }, 'k1');
     expect(second).toMatchObject({ status: 'ran', gateComplete: true, more: false });
     expect(calls).toHaveLength(14);
     expect(new Set(calls).size).toBe(14); // nothing fetched twice: the gate and the first two rest items were read
     expect(invoke).toHaveBeenCalledTimes(1);
-    // a resumed run of a completed row does not repeat the completion side effects
-    expect(ensureGeminiCacheForUser).toHaveBeenCalledTimes(1);
   });
 
   it('handleKundliSyncEvent routes a sync event to the worker', async () => {

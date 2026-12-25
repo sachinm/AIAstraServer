@@ -427,39 +427,6 @@ export function getGeminiIncludeThoughts(): boolean {
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
-/** DynamoDB table for Gemini cachedContents pointers (userId → cacheName). Empty disables cache. */
-export function getGeminiCacheTableName(): string {
-  return process.env.GEMINI_CACHE_TABLE?.trim() || '';
-}
-
-/** TTL for new Gemini cachedContents (seconds). Default 7 days. */
-const DEFAULT_GEMINI_CACHE_TTL_SECONDS = 604_800;
-
-export function getGeminiCacheTtlSeconds(): number {
-  const raw = process.env.GEMINI_CACHE_TTL_SECONDS;
-  if (raw != null && raw.trim() !== '') {
-    const n = Number(raw);
-    if (Number.isFinite(n) && n >= 3600 && n <= 7_776_000) return Math.floor(n);
-  }
-  return DEFAULT_GEMINI_CACHE_TTL_SECONDS;
-}
-
-/**
- * Base URL for Gemini CachedContents REST (`…/v1beta`), derived from GEMINI_API_URL
- * which normally ends in `/models`.
- */
-export function getGeminiCachedContentsApiBase(): string {
-  const modelsBase = (
-    process.env.GEMINI_API_URL?.trim() ||
-    'https://generativelanguage.googleapis.com/v1beta/models'
-  ).replace(/\/$/, '');
-  if (modelsBase.endsWith('/models')) {
-    return modelsBase.slice(0, -'/models'.length);
-  }
-  // Already a v1beta (or similar) root
-  return modelsBase.replace(/\/models\/?$/, '') || 'https://generativelanguage.googleapis.com/v1beta';
-}
-
 /** Secret for https://www.google.com/recaptcha/api/siteverify. If unset, login/signup skip reCAPTCHA. */
 export function getRecaptchaSecret(): string | undefined {
   const s = process.env.RECAPTCHA_SECRET_KEY?.trim();

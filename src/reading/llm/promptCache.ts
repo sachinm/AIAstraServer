@@ -12,8 +12,10 @@
  * background; the call that triggers creation runs uncached and never waits. Any cache error disables caching for that
  * prefix for 10 minutes and the call proceeds without it (the caller retries once uncached if the server rejects it).
  *
- * Lifecycle (docs/reading-engine/20 §8, 21 §1 Q4; R-7): TTL 30 min (READING_EXPLICIT_CACHE_TTL_SECONDS overrides),
- * sliding: a hit with less than half the TTL left extends it in the background. Every cache is named
+ * Lifecycle (docs/reading-engine/20 §8, 21 §1 Q4; R-7): TTL 30 min (READING_EXPLICIT_CACHE_TTL_SECONDS overrides, never
+ * above 45 min), sliding: a hit with less than half the TTL left extends it in the background, but never past 45 minutes
+ * after the cache was created (Sachin's rule, 2026-12-25: no chart is stored at the provider for more than 45 minutes;
+ * MAX_CACHE_LIFE_MS). After that it expires and the next uses create a new one. Every cache is named
  * `aiastra:<prefixHash>` and recorded in the registry (cacheRegistry.ts); before creating, an instance adopts a live
  * registry row for the same prefix, so Lambda instances share one cache. `deleteUserCaches` runs on logout and
  * `sweepLlmCaches` every 45 minutes. Registry failures are logged once and the cache keeps working in memory only.
@@ -31,6 +33,8 @@ interface Entry {
   uses: number;
   name?: string;
   expiresAt?: number;
+  /** when the provider cache was created: no extension goes past createdAt + MAX_CACHE_LIFE_MS */
+  createdAt?: number;
   creating?: Promise<void>;
   extending?: Promise<void>;
   disabledUntil?: number;
@@ -46,6 +50,8 @@ const DISPLAY_PREFIX = 'aiastra:';
 const PROVIDER = 'gemini';
 const TOUCH_EVERY_MS = 60_000;
 const REGISTRY_RETRY_MS = 5 * 60_000;
+/** The rule (2026-12-25): nothing stays stored at the provider for more than 45 minutes after it was created. */
+export const MAX_CACHE_LIFE_MS = 45 * 60_000;
 
 export function explicitCacheEnabled(): boolean {
   return process.env.READING_EXPLICIT_CACHE?.trim() === '1';
@@ -56,7 +62,12 @@ function minUses(): number {
 }
 function ttlSeconds(): number {
   const n = Number(process.env.READING_EXPLICIT_CACHE_TTL_SECONDS);
-  return Number.isFinite(n) && n >= 60 ? Math.floor(n) : 1800;
+  return Number.isFinite(n) && n >= 60 ? Math.min(Math.floor(n), MAX_CACHE_LIFE_MS / 1000) : 1800;
+}
+/** Seconds a cache created at `createdAt` may still be extended by, or 0 when it has no life left to give. */
+function extendableSeconds(createdAt: number | undefined, now: number): number {
+  if (!createdAt) return 0;
+  return Math.max(0, Math.min(ttlSeconds(), Math.floor((createdAt + MAX_CACHE_LIFE_MS - now) / 1000)));
 }
 
 export function prefixKey(model: string, system: string | undefined, base: string): string {
@@ -185,11 +196,11 @@ export function goneOnDelete(err: unknown, expiresAt: Date | null | undefined, n
   return (status === 403 || status === 404) && Boolean(expiresAt) && expiresAt!.getTime() <= now.getTime();
 }
 
-async function geminiExtend(name: string, apiKey: string): Promise<string | undefined> {
+async function geminiExtend(name: string, apiKey: string, ttlSec: number): Promise<string | undefined> {
   const res = await fetch(`${apiRoot()}/${name}?updateMask=ttl`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({ ttl: `${ttlSeconds()}s` }),
+    body: JSON.stringify({ ttl: `${ttlSec}s` }),
     signal: AbortSignal.timeout(10_000),
   });
   const json = (await res.json().catch(() => ({}))) as { expireTime?: string; error?: { message?: string } };
@@ -228,7 +239,8 @@ async function adoptOrCreate(key: string, e: Entry, model: string, system: strin
     const row = await reg('findLive', null, (r) => r.findLive(key, new Date(now + 60_000)));
     if (row) {
       e.name = row.name;
-      e.expiresAt = row.expiresAt.getTime();
+      e.createdAt = row.createdAt.getTime();
+      e.expiresAt = Math.min(row.expiresAt.getTime(), e.createdAt + MAX_CACHE_LIFE_MS);
       e.touchedAt = now;
       cacheStats.adopted += 1;
       void reg('touch', undefined, (r) => r.touch(row.name, new Date(now)));
@@ -260,6 +272,7 @@ async function adoptOrCreate(key: string, e: Entry, model: string, system: strin
       }
     }
     e.name = json.name;
+    e.createdAt = created;
     e.expiresAt = json.expireTime ? Date.parse(json.expireTime) : created + ttlSeconds() * 1000;
     e.touchedAt = created;
     cacheStats.created += 1;
@@ -288,8 +301,10 @@ async function adoptOrCreate(key: string, e: Entry, model: string, system: strin
 
 async function extend(e: Entry, name: string, apiKey: string): Promise<void> {
   try {
-    const expireTime = await geminiExtend(name, apiKey);
-    const at = expireTime ? Date.parse(expireTime) : Date.now() + ttlSeconds() * 1000;
+    const ttlSec = extendableSeconds(e.createdAt, Date.now());
+    if (ttlSec < 60) return; // at the 45-minute limit: let it expire
+    const expireTime = await geminiExtend(name, apiKey, ttlSec);
+    const at = expireTime ? Date.parse(expireTime) : Date.now() + ttlSec * 1000;
     if (e.name === name) e.expiresAt = at;
     cacheStats.extended += 1;
     await reg('touch', undefined, (r) => r.touch(name, new Date(), new Date(at)));
@@ -369,7 +384,8 @@ export function cacheNameFor(model: string, system: string | undefined, base: st
     cacheStats.hits += 1;
     e.uses += 1;
     const name = e.name!;
-    if (!e.extending && e.expiresAt! - now < (ttlSeconds() * 1000) / 2) {
+    // extend only while the new expiry would be later than the current one and inside the 45-minute life
+    if (!e.extending && e.expiresAt! - now < (ttlSeconds() * 1000) / 2 && now + extendableSeconds(e.createdAt, now) * 1000 > e.expiresAt! + 60_000) {
       e.touchedAt = now;
       e.extending = extend(e, name, apiKey);
     } else if (!e.touchedAt || now - e.touchedAt > TOUCH_EVERY_MS) {
@@ -565,8 +581,9 @@ export interface SweepResult {
 
 /**
  * Delete caches idle longer than `idleMs` (default 30 min) and mark expired rows; then reconcile against Gemini's list:
- * a cache named `aiastra:*` with no live registry row is an orphan and is deleted. Caches made in the last 5 minutes are
- * left alone (their row may still be on its way); without a working registry nothing is reconciled.
+ * a cache named `aiastra:*` with no live registry row is an orphan and is deleted, and any cache on the key older than
+ * 45 minutes is deleted whatever its name or row (MAX_CACHE_LIFE_MS). Caches made in the last 5 minutes are left alone
+ * (their row may still be on its way); without a working registry nothing is reconciled.
  */
 export async function sweepLlmCaches(opts: { idleMs?: number; now?: Date } = {}): Promise<SweepResult> {
   const out: SweepResult = { idleDeleted: 0, expiredMarked: 0, orphansDeleted: 0, failed: 0, reconciled: false };
@@ -588,7 +605,8 @@ export async function sweepLlmCaches(opts: { idleMs?: number; now?: Date } = {})
   try {
     const youngest = now.getTime() - 5 * 60_000;
     for (const c of await geminiList(apiKey)) {
-      if (!c.displayName?.startsWith(DISPLAY_PREFIX) || live.has(c.name)) continue;
+      const overAge = Boolean(c.createTime) && Date.parse(c.createTime!) <= now.getTime() - MAX_CACHE_LIFE_MS;
+      if (!overAge && (!c.displayName?.startsWith(DISPLAY_PREFIX) || live.has(c.name))) continue;
       if (c.createTime && Date.parse(c.createTime) > youngest) continue;
       if (await deleteOne(c.name, apiKey)) out.orphansDeleted += 1;
       else out.failed += 1;

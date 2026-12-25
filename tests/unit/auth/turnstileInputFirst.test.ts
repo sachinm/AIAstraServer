@@ -27,7 +27,6 @@ vi.mock('../../../src/auth/emailCode.js', async () => {
 });
 vi.mock('../../../src/services/kundliQueueService.js', () => ({ enqueueKundliSync: async () => undefined }));
 vi.mock('../../../src/services/kundliSyncWorker.js', () => ({ scheduleKundliSync: async () => undefined }));
-vi.mock('../../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: async () => undefined }));
 
 import {
   requestMagicLink,

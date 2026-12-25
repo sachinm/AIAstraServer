@@ -1595,6 +1595,66 @@ gap or overlap per planet, and no stay disagrees with the sky's sign on any date
   43,414 prompt tokens and $0.05 / $0.013. `withAgentRun` is given `tokensIn/tokensOut/costUsd` by the Oracle stage; the
   columns stay 0, so the Agents page and any spend cap read from `agent_runs` under-count. Owner: reading-dev. Done:
   the row carries the tokens and cost the stage summary carries.
+- **P1 · in progress (removed in code 2026-12-25, not deployed) · The old login-time Gemini cache stored every person's chart for 7 days and billed storage every hour.**
+  Done so far (`docs/change-log/23-gemini-7-day-cache-removed-2026-12-25.md`): live Lambda `GEMINI_CACHE_ENABLED=0`
+  (2026-12-25 21:25 UTC), the two stored charts deleted at Gemini (19,656 and 19,618 tokens, the only caches on the
+  key), `geminiCacheService.ts` and its callers deleted, the reading cache capped at 45 minutes
+  (`MAX_CACHE_LIFE_MS`). Left: commit and deploy the code; decide on the DynamoDB table `aiastra-gemini-cache` and the
+  unused Lambda variables `GEMINI_CACHE_TABLE`, `GEMINI_CACHE_TTL_SECONDS`; confirm on the bill that 26 Dec onward has
+  no storage line. Delete this item when deployed. What was found:
+  `src/services/geminiCacheService.ts` `ensureGeminiCacheForUser` runs on login, signup, profile completion and kundli
+  completion (`authService.ts:179,367`, `profileService.ts:105`, `kundliQueueService.ts:458`). The live Lambda
+  `aiastra-server-api` has `GEMINI_CACHE_ENABLED=1`, `GEMINI_CACHE_TABLE=aiastra-gemini-cache`,
+  `GEMINI_CACHE_TTL_SECONDS=604800`, model `gemini-3.8-flash` (read 2026-12-25). Only the old chat path
+  (`geminiChatService.ts:262`, via `chatLlmService.ts`) reads it. On 2026-12-25 the DynamoDB table held two unexpired
+  pointers: user `8a085ebd` / kundli `201d5c53` (made 2026-12-19 08:43 UTC) and user `5c4a5043` / kundli `400bd04f`
+  (made 2026-12-19 17:34 UTC), both expiring 2026-12-26. Sachin's billing chart shows a flat ~$0.47 a day for 20–24 Dec
+  with no model call recorded after 19 Dec, and ~$0.235 on the one day when a single cache was alive; the match is an
+  inference, not confirmed against the provider's cache list or the bill's SKU. Owner: reading-dev, Sachin decides.
+  Done: the cache is off (`GEMINI_CACHE_ENABLED=0`) or its TTL is minutes, and the bill shows no storage line on a day
+  with no logins. Added the same day from the Lambda logs: `geminiCache created` was logged six times in four days
+  for two people (2026-12-16 23:38:17 and 23:38:33; 12-18 07:02; 12-19 08:43; 12-19 17:34:25 and 17:34:34, all UTC),
+  so it is made twice within seconds at signup (several callers race, or the hash changes as chart data lands) and
+  again on each return visit instead of reusing the one that is still valid; the delete of the replaced cache swallows
+  every error (`deleteRemoteCachedContent`). After 2026-12-19 18:10 UTC there are no signed-in requests, no builds and
+  no model lines in the logs (3,137 lines), only cold starts, anonymous landing visits and scanners.
+  _Origin: Filed 2026-12-25 by the December spend trace (branch `feat/self-foundation-server`)._
+- **P1 · open · The You board rebuilds on every return visit on a new day, and most of those rebuilds fail.** Kundli
+  `201d5c53`: built 2026-12-16, rebuilt 12-18 07:04 UTC (`area_builds` `self.v2` failed "oracle failed") and 12-19
+  09:52 UTC (failed "oracle partial"); kundli `400bd04f` first build 12-19 17:36 failed "personalizer failed". Each
+  build is keyed by `as_of` (the day), so a stored board is not reused the next day. 12 of the 16 failed
+  `self.oracle.v2` runs say "This model is currently experiencing high demand"; the others are timeouts
+  ("Gemini call timed out after 120000ms" / "60000ms"), which record $0 though the provider may bill a call it was
+  still answering. Owner: reading-dev, Sachin decides whether a built board stays locked across days. Done: the
+  intended rule (locked until what?) is written down and a return visit the next day follows it; timed-out calls
+  record what is known.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · Three checks fail on `feat/self-foundation-server` (seen 2026-12-25, none from the cache removal).**
+  (1) `tsc --noEmit`: `src/reading/self/v2api/service.ts(8,53)` imports `SELF_CONFIRM_CLAIM_RE`, which
+  `src/profile/facts.ts` does not export (uncommitted edit of another session). (2)
+  `tests/unit/reading/registrationFullPull.test.ts` "next login: nothing fetched when all is stored": the pull plan
+  lacks `annual.tithi_pravesha_yogas`; cause not traced, `src/reading/chartData/catalog.ts` has uncommitted edits. (3)
+  `tests/unit/reading/promptCache.test.ts` "is off by default" fails when the local `.env` sets
+  `READING_EXPLICIT_CACHE` (`tests/setup.ts` loads `.env`); it passes with the flag cleared. Owner: reading-dev. Done:
+  typecheck clean, both tests pass on a machine with a full `.env`.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P1 · open · Cache storage cost is recorded nowhere, so no page can trace it.** `agent_runs`, `reading_traces`,
+  `reading_agent_spans` and `reading_runs` hold per-call token cost only. Recorded December spend is $0.29 in
+  `agent_runs` plus $0.09 in `reading_traces`; the bill for 16–25 Dec is about $3.9. The Admin app's Engine → Cache
+  page reads `llm_cache_entries` only (`aiadastra_admin/api/src/admin/engine.ts:231`); the DynamoDB pointers of the
+  old cache appear on no page. Owner: reading-dev + admin. Done: each cache (both kinds) has a row with its token
+  size, created and expiry time and an estimated storage cost, and the Admin app shows it per user and kundli.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · `llm_cache_entries` deletes are not trustworthy.** 199 of 323 rows have `deleted_at` null (they
+  expire at the provider after 30 minutes, the row is never closed); six rows of 2026-12-16 23:42 UTC have
+  `deleted_at` set and `delete_error = 'HTTP 403'`; one of 2026-12-19 08:50 UTC has
+  `delete_error = 'The operation was aborted due to timeout'`. Owner: reading-dev. Done: a failed delete leaves
+  `deleted_at` null, the sweeper closes expired rows, and the 403 cause is known.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · Failed model runs record zero tokens.** 16 `self.oracle.v2` / `self.personalizer` rows with status
+  `failed` on 16–19 Dec (kundlis `201d5c53`, `400bd04f`) carry 0 tokens and $0; a failed or timed-out call can still
+  be billed. Owner: reading-dev. Done: a failed run records the tokens the provider reported, or null when unknown.
+  _Origin: Filed 2026-12-25 by the December spend trace._
 - **P1 · The Oracle essay is produced and never shown (until this branch).** `reading.oracle.text` (11,516 chars,
   35 s, $0.05 per build) was not rendered by the web; only PANEL_SYNTHESIS lines reached the page, and the
   `panelPlans` parsed 0 plans on the 7:36 am build (the prompt's PANEL_PLAN format was not followed by the model).
