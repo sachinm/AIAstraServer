@@ -875,6 +875,9 @@ Built phases B0 and B1 of `docs/privacy/02`. Nothing is pushed, merged or deploy
   catalog with "no server fetcher yet" (`src/reading/chartData/store.ts`). Today's line and Good for / Better to wait
   (doc 45 §4.1) need them. Owner: reading-dev with the deploy session. Done: a fetcher and daily rows per person or from
   the shared sky.
+  _Checked 2026-12-26 (`origin/develop` 2004fc8): the Lucky times board reads the shared `day_tables` and the personal
+  overlay through its own service (`src/reading/luckyTimes/service.ts`); the chat pipeline still has no reader
+  (`chartData/catalog.ts:262-264` lists `daily_grade` and `muhurta` as `served: false`; `store.ts:323-325` refuses them)._
 - **P2: Past-reading ratings may not persist.** 2026-11-05. `past_life_reading` is not seeded in `chart_data_types` and
   the foreign key is restrictive, so the upsert likely fails and `pastReadingFlow.ts:1125-1191` falls back to memory.
   Verify against the live table first. Owner: reading-dev. Done: ratings survive a restart.
@@ -926,9 +929,14 @@ Built phases B0 and B1 of `docs/privacy/02`. Nothing is pushed, merged or deploy
   zones is not consulted. Callers must pass `params.tz_name`; doc 47 §3.3 asks the API to resolve it. Owner: engine pass.
 - **P3: Engine `drik.vaara` turns to the next weekday just after local noon.** 2026-11-05. Documented in `docs/daily-types.md`
   and worked around in the export; a direct caller gets the wrong weekday in the afternoon. Owner: engine pass.
-- **P2: Served day functions not exposed: moonrise/moonset, choghadiya, amrit kaal, lunar month, samvatsara, chandrashtama, udaya lagna, festivals.**
+- **P2: Served day functions not exposed: moonrise/moonset, lunar month, samvatsara, chandrashtama, udaya lagna, festivals.**
   2026-11-05. All exist in `drik.py` / `vratha.py`; no Lambda type returns them. Doc 47 §3.3 lists the additions. Owner:
   engine pass (Sachin opens).
+  _Checked 2026-12-26 against the engine tag `v1.4.5` (PyJHora server adapter, `daily_export.py:591-631`): choghadiya (16
+  rows) and the panchaka rahita windows ARE served in `muhurta` (calc_version 4) and were taken off this title; the
+  rest are still not served. "Amrit kaal" in doc 47 §3.3 points at `drik.amrit_kaalam`, which is only the Amrit
+  choghadiya; the star-based Amrit Kalam is `amrita_gadiya`, already served. Full three-layer inventory and port
+  order: `docs/deep-research/panchang-calendar-apps/02-panchang-computation-and-engine-inventory.md` §4, §5._
 
 ## Filed 2026-11-05 by the day-tables Phase 0 check (docs/reading-engine/47 §9)
 
@@ -3648,6 +3656,10 @@ items 05 marks "Filed"). Nothing below was fixed.
 - **P1 · open · `panchaka_rahitha` is the Kerala sum-mod-9 scheme, served under a name that suggests the Dhanishtha
   Panchaka.** `panchanga/drik.py:2989`, in the muhurta day windows (03 §9). Source: `tajika-prashna-muhurta/muhurta-doshas.md`
   [H16]. [engine][lucky] Done: renamed and tagged by scheme; Dhanishtha Panchaka served as its own field.
+  _Note 2026-12-26: the PyJHora engine already has the Dhanishtha window as `drik.next_panchaka_days` (`drik.py:3130` at
+  `v1.4.5`: the Moon's entry into Aquarius to its entry into Aries), not served; `panchaka_rahitha` is at `:3115`. The
+  served `panchaka` field is read by no AdAstra API code. See the new finding on `panchaka_rahitha`'s inputs below
+  ("Filed 2026-12-26 by the panchang and calendar-apps research")._
 - **P1 · open · Argala lacks the text's node reversal and third-house rule.** `natal_export._build_argala`: no Ketu
   reversal (JS 1.1.10; BPHS 31.6 names both nodes), no malefic argala from the 3rd, no net verdict, nothing on special
   points. Source: `jaimini-apparatus/argala-virodhargala.md` [G05]. [engine] Done: variants tagged, net verdict per house.
@@ -3754,6 +3766,12 @@ items 05 marks "Filed"). Nothing below was fixed.
   `tajika-prashna-muhurta/tajika-yogas.md` [H05]. [engine]
 - **P2 · open · Verify `gauri_choghadiya`'s scheme** (North choghadiya vs Tamil Gowri); it is in the muhurta day windows
   at `b902bea`. Source: `tajika-prashna-muhurta/choghadiya.md` [H15]. [engine][lucky]
+  _Checked 2026-12-26 at table level (code read, engine tag `v1.4.5`, `const.py:1070-1087`): all seven day rows and
+  seven night rows equal the North Indian weekday-lord rule in `choghadiya.md` §4; the Tamil Gowri names are nowhere
+  in the engine (`docs/deep-research/panchang-calendar-apps/02` §3.2). The Tuesday day and night rows also equal Drik
+  Panchang's choghadiya page for New York, 22 Dec 2026 (order, and parts of one eighth of the day and of the night).
+  Scheme settled: North Indian. What remains is separate: no AdAstra API code reads the `choghadiya` field, and the
+  engine has no Tamil Gowri table. This item can be closed when the engine docs name the scheme._
 - **P3 · open · Tajika "semi_sextile" is in the aspect export;** the texts have no aspect at 2/12. Keep it out of yogas and
   the year lord. Source: `tajika-aspects-deeptamsha.md` [H04]. [engine]
 - **P2 · open · Annual types missing:** Varsha Narayana, Tajika monthly chart, year-chart harsha / pancha-vargiya bala.
@@ -4726,3 +4744,72 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
   `src/reading/oracle/flow.ts`, `redactEngineText` in `src/reading/self/v2/personalizerValidate.ts`) redact output, so no
   leak is known. Owner: reading-dev. Done: the sentence in each prompt, or `SOUL.md` §1 reworded to name the backstops.
   _Origin: Filed 2026-12-26 from a read-only prompt inventory (`docs/system-prompt/career/03`)._
+
+## Filed 2026-12-26 by the panchang and calendar-apps research (`docs/deep-research/panchang-calendar-apps/`)
+
+Code read only (PyJHora engine and PyJHora server adapter at tag `v1.4.5`, AdAstra API at `origin/develop` 2004fc8);
+nothing was run. Where an item says "reference day", the engine's formula was worked by hand from the sunrise and
+sunset on Drik Panchang's page for New York, Tuesday 22 Dec 2026 (doc 02 §3.3); an engine run for that date should
+confirm each before any change. Layer named on each item. Details and line numbers: doc
+`02-panchang-computation-and-engine-inventory.md`.
+
+- **P1 · open · AdAstra API · One day table per time zone: windows are up to about an hour off for people away from the
+  reference city.** `day_tables` holds five reference places (`LUCKY_REFERENCE_PLACES`, default New York, Chicago, Denver,
+  San Jose, Pune) and `setPlace` accepts only one of those keys (`src/reading/luckyTimes/service.ts:91-100`). Every
+  window except the tithi, star, yoga and karana change times is cut from the local sunrise and sunset. Sized with a
+  NOAA approximation for 21 Dec 2026: Kolkata's sunrise is 50 min and its sunset 66 min before Pune's (Monday Rahu kalam
+  07:33–08:53 against 08:25–09:47, 28 minutes of overlap); Detroit's sunrise is 41 min after New York's; Miami's day is
+  76 min longer than New York's (doc 02 §2.2). Owner: lucky / reading-dev. Done: day tables are pulled and keyed per
+  city (or per rounded latitude and longitude) for the person's own place, and a reference-city table is never shown as
+  the person's.
+- **P2 · open · AdAstra API · Stored day tables are not re-pulled when the engine's `muhurta` version changes.**
+  `prepullUniversalDayTables` and `pullDayTables` (`src/reading/luckyTimes/service.ts:155-231`) fetch only missing
+  dates and never compare `calc_version`; rows stored before an engine release keep the old content until
+  `scripts/pull-day-tables.ts` is run by hand for the range. Owner: lucky. Done: a stored row whose `calc_version`
+  differs from the catalog's is refetched (or the release checklist names the re-pull and it is recorded).
+- **P2 · open · AdAstra API · Five served day blocks are read by no code: `choghadiya`, `panchaka`, `godhuli`,
+  `vijaya_day` / `vijaya_night`, `nishita`.** No file under `src/` names them (`luckyTimes/scenarios.ts:5` says the
+  choghadiya clauses "wait for the next pass"). Owner: lucky. Done: each is read by the board or the chat reader, or
+  the decision not to use it is written down.
+- **P2 · open · AdAstra API · The chat has no path to the day table.** A typed question about a time today ("is 3 pm all
+  right to sign?") cannot reach `day_tables` or the overlay: the Lucky scenario rows select on `boards: ['lucky']`
+  only and `muhurta` / `daily_grade` have no chat fetcher. Owner: reading-dev. Done: a deterministic day-table reader
+  the chat can call for a place and a date range (doc `01-free-calendar-apps-offering-users-and-questions.md`, the
+  question catalogue), with no astrology in Node.
+- **P2 · open · PyJHora server adapter (docs) · `docs/daily-types.md` is behind the code.** At `v1.4.5` the `muhurta` day
+  also carries `yogas[]`, `karanas[]`, `choghadiya[]`, `panchaka[]`, `planet_motion` and `tithi.group` /
+  `nakshatra.group` (`daily_export.py:591-651`), none of which is in the doc; `docs/API.md` does not mention `muhurta`.
+  Owner: engine lane. Done: both docs describe every served field, with the choghadiya and panchaka schemes named.
+- **P2 · open · PyJHora engine function, fix in the adapter · `panchaka_rahitha` gives a different class from the
+  published table in every window of the reference day.** `drik.py:3115-3129` at `v1.4.5`, served as `panchaka`.
+  (a) It adds 1 to a tithi number that is already 1 to 30 (`tithi(jd, place)[0] + 1`): Drik Panchang's fifteen rows
+  for the reference day are all reproduced by tithi + star + weekday + rising sign mod 9 with the plain tithi
+  (14 + 4 + 3 + 9 = 30, remainder 3, Good, for the Sagittarius window), and the engine's sum is one more (remainder 4,
+  Raja). (b) It reads the tithi, star and weekday once at the cast instant, so the rows Drik re-scores when the star
+  (21:26) or the tithi (00:17) changes cannot appear. (c) Its twelve windows start at the sign rising at noon
+  (`udhaya_lagna_muhurtha`, `:3087-3103`), so a date's row runs noon to noon, not sunrise to sunrise. No AdAstra API
+  code reads the field, so nobody has been shown it. Owner: engine lane (no engine edit; the adapter scores each
+  window itself). Done: an engine run for 2026-12-22 New York confirms (a) to (c); the adapter's rows equal the
+  published fifteen; the field is renamed as the P1 above asks.
+- **P2 · open · PyJHora engine function, fix in the adapter · Tuesday's night dur muhurta is given a day muhurta's
+  length.** `drik.py:1343-1344` at `v1.4.5`: the second Tuesday window starts from sunset with the night length but ends
+  `day_dur * 0.8 / 12` later. Reference day: Drik Panchang prints 22:26–23:25 (the seventh night muhurta, 59 min);
+  the formula gives 22:26–23:03. The AdAstra API reads `durmuhurtam` as an avoid band (`luckyTimes/windows.ts`), so on
+  Tuesdays that band ends early by the difference between a night and a day muhurta (nil at the equinox, 22 min in
+  New York in late December). Owner: engine lane. Done: the adapter ends the night window one night muhurta after its
+  start; a Tuesday test at a high-latitude place in winter.
+- **P3 · open · PyJHora engine function, fix in the adapter · The served `vijaya_day` is the Abhijit span, and `godhuli`
+  differs from the published window.** `drik.py:3032-3039`: noon ± one day ghati is exactly 7/15 to 8/15 of the day.
+  Reference day: Drik Panchang's Vijaya is the 11th day muhurta, 13:27–14:04; the formula gives 11:36–12:13. Godhuli
+  (`:3012-3017`): the formula gives 16:23–16:47, Drik Panchang 16:29–16:59. Neither field is read by the AdAstra API.
+  Owner: engine lane. Done: the definitions are chosen with a source and the adapter serves them, or the fields are
+  dropped.
+- **P3 · open · PyJHora engine function (not served) · `pushkara_yoga` picks the tri pushkara times with the dwi
+  pushkara test.** `drik.py:3269` at `v1.4.5` uses `chkn11` where the tri branch should read its own flag. Owner:
+  engine lane. Done: checked against a published day before the function is served.
+- **P3 · open · PyJHora engine · `moonrise` / `moonset` use the old rise flags (centre of the disc), unlike the served
+  sunrise (upper limb with refraction, E8).** `drik.py:459-493` at `v1.4.5`. Owner: engine lane. Done: the convention is
+  chosen and a date with no moonrise returns null before either is served.
+- **P3 · open · Verification · The engine's sunrise has not been compared with a published almanac since E8 (v1.1.0).**
+  Doc 47 §9a's comparison (3 to 6 minutes apart) predates the change. Owner: lucky. Done: one day at the five places
+  re-run with `scripts/check-day-tables.ts`.

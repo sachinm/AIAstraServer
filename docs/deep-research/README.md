@@ -272,6 +272,16 @@ Each folder has a `00-overview.md` (sources, comparison table, decision flow, en
 | [muhurta-doshas.md](tajika-prashna-muhurta/muhurta-doshas.md) | Panchaka, Bhadra, Gandanta and other doshas |
 | [muhurta-events.md](tajika-prashna-muhurta/muhurta-events.md) | Marriage, travel and business-start muhurta |
 
+### `panchang-calendar-apps/` — the free calendar apps, their daily users, and the engine's panchang inventory (2026-12-26)
+
+Not in the nine-part template: one market study and one engine inventory, written together. Findings are in
+[`docs/TODOS.md`](../TODOS.md) under "Filed 2026-12-26 by the panchang and calendar-apps research".
+
+| File | What it holds |
+|---|---|
+| [01-free-calendar-apps-offering-users-and-questions.md](panchang-calendar-apps/01-free-calendar-apps-offering-users-and-questions.md) | What the ad-funded Hindu calendar apps give away besides festivals, how they earn, how householders, business people and working adults use them, the questions they bring, and how an assistant would answer those questions from stored rows |
+| [02-panchang-computation-and-engine-inventory.md](panchang-calendar-apps/02-panchang-computation-and-engine-inventory.md) | How a panchang is computed and where apps differ; every panchang and muhurta function across the three layers (PyJHora engine, PyJHora server adapter, AdAstra API) at engine tag `v1.4.5`; what is served, what is read, what can be ported through the adapter and in what order |
+
 ### `sanjay-rath/` — Sanjay Rath's method (SJC), written before this set
 
 | File | What it holds |
