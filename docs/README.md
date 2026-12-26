@@ -7,6 +7,7 @@
 > [`system-prompt/career/`](system-prompt/career/00-index.md)); technique contracts and illustrations by board in
 > [`techniques/README.md`](techniques/README.md); the reading method and numbered plans in `reading-engine/`; every change
 > in `change-log/`; open findings in `TODOS.md`; shared agent instructions per round in `briefs/`.
+> Conversational happy hours (personal timing answers): plan in [`happy-hours/`](happy-hours/01-plan-conversational-happy-hours.md).
 
 Internal reference for developers working on the AdAstra astrology/kundli platform. Covers repo layout, modules, processes, UI, business logic, third-party integrations, and security (auth, JWT, encryption, DB).
 
