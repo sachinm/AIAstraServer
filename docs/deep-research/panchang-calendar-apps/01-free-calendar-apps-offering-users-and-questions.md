@@ -7,7 +7,89 @@ is computed, what the engine holds, what can be ported through the server adapte
 Scope: the everyday, non-festival use of Hindu calendar and panchang apps by three groups (householders, business
 people, working adults), in India and in the diaspora. Festival listings are out of scope.
 
-<!-- SECTIONS-0-5 -->
+**Evidence marks.** **[V]** checked by three independent verifiers against the page (25 claims, all 3–0). **[1]** read
+once by a research agent, not cross-checked. **[C]** a company's or third party's own figure. Pages were read on
+2026-12-26. The research agents ran on Fable 5.2.
+
+## 0. Answer first
+
+1. **The free tier gives away nearly the whole panchang.** A person who only wants the table is well served. Being
+   another table is not a product for AdAstra.
+2. **It earns in three ways:** ads with a cheap ad-free tier; ads plus astrologer consultations; or a subscription
+   with no ads. AI astrologers are, by one company's account, already about half its revenue.
+3. **The tables do not answer the question.** Two sites mark the same slot both good and bad on the same day, without
+   saying which wins. That is the opening for an assistant.
+4. **Evidence on who uses which feature is thin.** One survey supports date-setting for family events. We found no
+   survey or usage data on traders, working adults or the diaspora. §4 marks what is reasoning.
+5. **What to build** is in [`docs/happy-hours/01`](../../happy-hours/01-plan-conversational-happy-hours.md).
+
+## 1. What is offered free, besides festivals
+
+| Product | Free daily content seen | Evidence |
+|---|---|---|
+| **Drik Panchang**, web day page | five limbs with end times; Rahu Kalam, Yamaganda, Gulikai, Dur Muhurtam, Varjyam; Abhijit, Brahma, Vijaya, Nishita, Amrit Kalam; Anandadi and Tamil yoga; Disha Shool; Chandrabalam and Tarabalam lists; Panchaka Rahita and rising-sign windows | [V] |
+| **Drik Panchang**, iOS app | also day and night Choghadiya, Hora and rising signs with a countdown; Panchaka, Ganda Moola, Bhadra flags; any city; both month systems | [V] from the listing; app not tested |
+| **Drik Panchang**, vehicle purchase dates | a row per day for the year; the reader must still check the rising sign and Rahu Kaal | [1] |
+| **Prokerala**, daily page | five limbs; kalams, Dur Muhurat, Varjyam, Abhijit, Amrit Kaal, Brahma Muhurat; Chandrashtama. Choghadiya, hora and panchak are separate pages | [V]; links [1] |
+| **AstroSage**, daily page | limbs to the second; eight avoid windows, Abhijit as the only good one; Disha Shoola; Tara and Chandra Bala lists; a chart at sunrise | [V] |
+| **mPanchang**, choghadiya page | 16 slots with Vaar Vela and Kaal Vela marked, and a recommended activity per slot | [V]; activity column [1] |
+| **Hindu Calendar** (Alok Mandavgane), Android | offline panchang, choghadiya, hora, rising signs, kalams from local sunrise | [1] |
+| **align27** | personal: green, amber and red days, named moments, planner, Moon-in-8th alert. Which parts are free is not stated | [V] |
+
+Not established: Kalnirnay, the Tamil, Telugu, Gujarati and Marathi apps, and the marriage, housewarming, naming and
+business finders.
+
+## 2. How it is paid for
+
+| Product | Model | Reach |
+|---|---|---|
+| Drik Panchang | iOS: ads, removed for $0.99 a month or $9.99 a year; no consultation or puja sale among its purchases [V] | US iOS 4.8 from about 5.9K ratings [V]; about 4.8M Android installs [C] |
+| mPanchang | five display-ad slots defined on the page; "Talk to Astrologer / Ask Muhurat" links placed under the *good* slots; a $14.99 yearly report [V] | not found |
+| AstroSage | consultations, gemstones, reports, AI astrologers [1] | about 83.5M Android installs, 4.33 [C] |
+| Hindu Calendar | ads and in-app purchases [C] | about 18.1M Android installs, 4.25 [C] |
+| align27 | no ads mentioned; $9.99 a month, $79.99 a year [V]; $9.99 for one question [1] | US iOS 4.7 from about 2.9K ratings [V] |
+
+Android figures are AppGoblin's, crawled 2026-12-16, not the store's. A 2019 US review of the Drik app complains of a
+banner, a locked full-screen ad and a video ad [1]: one review, not a pattern.
+
+## 3. Why the static table falls short
+
+- **It contradicts itself.** On 27 December 2026 in New Delhi, AstroSage lists 12:01–12:42 both as Abhijit (good) and
+  as Kalavela (avoid) [V]. mPanchang marks 11:04–12:22 as its best choghadiya, good for all work, and as Vaar Vela,
+  which its own FAQ says to avoid even then [V]. Both overlaps are traditional; what is missing is which rule wins.
+- **It stops before the answer** [1]: the vehicle table leaves two more lookups to the reader.
+- **It defaults to another city.** Drik opens on New Delhi and Prokerala on Ujjain [V].
+- **It does not know the reader,** who must find their own star in a list.
+
+## 4. Who uses it, and for what
+
+| Group | Evidence found | What is reasoning |
+|---|---|---|
+| **Householders** | 87% of Hindus in India fix important dates, such as a wedding, by auspicious times (Pew, 2021) [V]. It asked about important dates, not daily checks or apps | purchases, travel, a puja at home |
+| **Business people** | Indore, October 2024: traders estimated over Rs 120 crore of gold sold on Pushya Nakshatra; people also buy account books, and jewellers opened early [1]. One city, a trader's estimate | choghadiya and hora for opening, signing, paying |
+| **Working adults** | AstroSage says 55% of the questions its 18–34 users ask its AI astrologer are about jobs and marriage [C]. Those are astrology questions, not timing questions | interviews, applications, joining, resigning, travel |
+
+Nothing usable was found on the US or UK diaspora. The question catalogue in §6.4 is therefore a design list to test
+with real users, not a record of what people ask.
+
+## 5. AI astrology chat today
+
+- **AstroSage** [C]: AI astrologers earned about Rs 91 crore in January–November 2026, about 51% of revenue, up from
+  Rs 10.9 crore; over 14 crore questions to one of them. Company figures, relayed by Outlook India.
+- **align27** added an assistant, Nila, in late 2026 [1]. The listing does not say what it reads.
+- **Samvat**, a ChatGPT app, offers panchang, hora and choghadiya in chat, and says its timings are not complete
+  rulings for a specific activity [1].
+- **A general chatbot got it wrong** [1]: an astrologer reports that ChatGPT recommended a surgery date with the wrong
+  Moon phase and missed a retrograde.
+
+People will pay to ask. We found no product shown to combine an exact local day table, the person's own chart and
+what the person has said. That is absence of evidence from a small sample, not proof that none exists.
+
+**On calculation,** the sites agree on a sunrise-to-sunrise day, per-city values and eighths of the day [V]. For one
+tithi on 27 December they end it at 17:12, 17:13 and 17:15:36; the cause is unknown. Two Drik Panchang pages disagree
+about sunrise [1]: its FAQ prescribes the centre of the disc without refraction, while its settings page says the
+default is the top edge, with older pages fixed to the centre. A comparison must record which page it used.
+
 
 ## 6. How it could work inside AdAstra: answer the question, do not show the table
 
@@ -60,13 +142,13 @@ No astrology in Node and no engine call in the request path: every value comes f
    - *Free choice:* the best windows in the range, as the Lucky times board computes them today (`scenarioDay`,
      `src/reading/luckyTimes/windows.ts:325`), and "no strong time this week" said plainly with the least-bad option.
 5. **Say it.** One sentence with the answer and the window; the reason in plain words; what to avoid; and what the
-   answer is: the timing of a start, not a promise about the outcome. Template wording suffices for this; a model is
-   needed only when the question carries free text that has to be understood, or when the person asks how the day
-   fits their reading.
+   answer is: the timing of a start, not a promise about the outcome. Sachin's direction (2026-12-26) is a
+   conversation led by the model, equipped for the person; the windows are still decided in code, and template wording
+   is the fallback.
 6. **Remember and follow up.** The act and its time become an event in the person's ledger; the assistant asks later
    how it went. Confirmed answers are the only measure of whether the method helps (`AGENTS.md` rule 4).
 
-What it costs: the window itself needs no model call and no engine call. Whether a timing answer counts against the
+What it costs: the window itself needs no model call and no engine call; the conversation around it does use a model. Whether a timing answer counts against the
 person's monthly questions is a product decision (§7). A plan must state, for a brand-new account, what starts any
 paid call and how many times (`AGENTS.md`, "Anything that spends money needs a first-run journey test").
 
@@ -139,11 +221,27 @@ What the catalogue shows:
 
 ## 7. Decisions that are Sachin's
 
-1. **Does a timing answer count against the monthly questions?** It costs no model call when the words are templated.
+The plan's §10 carries the ones needed to start.
+
+1. **Does a timing answer count against the monthly questions?** The conversation uses a model, so each answer has a cost.
 2. **Is there any generic, signed-out "today" view** (the calendar apps' entry point), or is everything behind a chart?
 3. **Per-city day tables:** pulled on demand for any city, or a fixed list that grows.
 4. **Regional schemes by the person's choice:** choghadiya or Gowri; amanta or purnimanta month names.
 5. **Event muhurtas** (housewarming, naming, a new office): in scope, later, or never. The rule tables need a
    verse-level pass first.
 
-<!-- SOURCES -->
+## Sources
+
+Read 2026-12-26 unless dated.
+
+- Drik Panchang: https://www.drikpanchang.com/panchang/day-panchang.html , https://www.drikpanchang.com/shubh-dates/vehicle-buying-auspicious-dates-with-muhurat.html , https://www.drikpanchang.com/faq/faq-ans2.html , https://www.drikpanchang.com/settings/drikpanchang-settings.html ; iOS https://apps.apple.com/us/app/id1321271821
+- Prokerala: https://www.prokerala.com/astrology/panchang/
+- AstroSage: https://panchang.astrosage.com/panchang/aajkapanchang
+- mPanchang: https://www.mpanchang.com/muhurat/choghadiya/
+- align27: https://apps.apple.com/us/app/id1364184571
+- AppGoblin (Android estimates, crawl 2026-12-16): https://appgoblin.info/apps/com.ojassoft.astrosage , https://appgoblin.info/apps/com.alokmandavgane.hinducalendar , https://appgoblin.info/apps/com.drikp.core
+- Outlook India, 2026-11-27 (company figures): https://www.outlookindia.com/national/astrosage-ai-rahasya-veda-ai-astrologer-1-million-followers-rs-60-crore-revenue-astrology-app-india
+- Pew Research Center, 2021-06-29: https://www.pewresearch.org/religion/2021/06/29/religious-practices-2/
+- Free Press Journal, 2024-10-25: https://www.freepressjournal.in/indore/pushya-nakshatra-people-go-on-shopping-spree-buy-over-120-crore-gold
+- Samvat listing: https://chatgpt.com/plugins/plugin_asdk_app_6ac21d92e2588191a60eac5aa324ec96
+- The Daily Bliss, 2025-06-08: https://thedailybliss.substack.com/p/chatgpt-is-not-a-jyotishi-whaaaaat
