@@ -4685,3 +4685,44 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
   card names joint stiffness and dryness. Owner: reading-dev (prompt, not word filters). Done: a fresh first reading
   reads without these.
   _Origin: Filed 2026-12-25 while reviewing a real first reading._
+
+## Filed 2026-12-25 and 2026-12-26 by the career reading session (kundli `75b0d618`)
+
+- [ ] **P2 · 2026-12-25 · `PL` names two different points.** For `75b0d618`, `arudhas.special_points` and `digest_point` `D1.PL` are Paka Lagna (Aries), while the facts file `special_lagnas.PL` is 71.053° Gemini, which is the varga row's Pranapada Lagna. A reader that takes `PL` from facts as Paka is wrong. Done: one of the two has its own id everywhere.
+- [ ] **P2 · 2026-12-25 · D9 and D10 have no house-count rows, and Ghati Lagna is missing from their point rows.** For `75b0d618` there is no `house_counts.d9` or `house_counts.d10` (so no houses counted from Arudha Lagna in D10), and `digest_point` has `GL` for D1 only; D9 and D10 Ghati Lagna exist only in `varga.dN`. Reading career by D10 needs both. Done: both rows pulled and `D9.GL`, `D10.GL` in the digest.
+- [ ] **P2 · 2026-12-25 · No stored answer to "which signs aspect this sign".** `aspects.dN.rasi_drishti` runs planet to sign, so an empty dasha sign's aspect on A10, Ghati Lagna or Arudha Lagna cannot be read, and Node may not derive it. Rasi dashas are judged by exactly this. Done: the adapter exports sign-to-sign aspects per chart.
+- [ ] **P2 · 2026-12-25 · Viparita Raja yoga differs between stored records.** For `75b0d618` the facts row and digest list "lord of 12 in 6" (Mars) while the raw D1 `vipareetha_raja_yoga` is false. Related to the `yoga.py` harsha/sarala/vimala convention item dated 2026-11-27. Done: one rule, one answer.
+- [ ] **P2 · 2026-12-25 · D5 Mercury: debility stored as cancelled (rules 1 and 5) while `neecha_bhanga_raja_yoga` is false for the same chart.** The yoga note says only rules 1-3 of 5 are checked, and rule 1 is met. Same family as the D10 Venus item dated 2026-12-18. Done: the yoga row and the five-test block agree or state their basis.
+- [ ] **P3 · 2026-12-25 · `avasthas.d10` carries D1 places in its `lunar_astro` block** (Venus shown in Leo, house 9; Jupiter in Aries, house 5, for `75b0d618`). Label the block as D1 or drop it from varga rows.
+- [ ] **P3 · 2026-12-25 · `dasha.chara` holds two zero-length level-1 periods** (Leo and Virgo, both 2057-09-06 to 2057-09-06) for `75b0d618`. `dasha.paryaaya` has the same fault (Pisces 2050-09-06, Leo 2060-09-06, and one each in 1985 and 2125), as does `dasha.varnada` (Taurus, 1975). Skip them on export or mark them.
+- [ ] **P3 · 2026-12-25 · Shared sky daily rows do not record their hour.** `transit_range_skies` `rows[]` carry a date and no time. Comparing them with `day_tables` star start times puts them at local midnight, so the Moon's sign on a row can be wrong for working hours (the sign changes during the day on many dates). Readers must use `ingresses[]` with its time. Done: the row stores its instant, or the reader notes say midnight.
+- [ ] **P2 · 2026-12-25 · Monthly double-transit rows merge two signs when a planet changes sign in the month.** For `75b0d618`, the 2025–2035 overlay's January 2027 row gives Jupiter's houses as the Leo set and the Cancer set together (Jupiter changes sign on 24 Jan), so it reads "both on houses 1 and 4". They never hold at once: house 1 before the 24th, house 4 after. Any reader of the monthly rows can overstate a double transit. Related to the empty `double_transit` items for the newer range rows. Done: rows split at the sign change, or carry the dates each house holds. [engine]
+- [ ] **P2 · 2026-12-25 · Tajika Ithasala stored between planets in neighbouring signs.** Sumit's (`75b0d618`) 2026 solar return stores Ithasala for Sun-Jupiter (as complete) and Moon-Jupiter while Jupiter is in house 7, the Sun in 8 and the Moon in 6. The repo's rule note says 2nd/12th places form no Tajika aspect (`docs/deep-research/tajika-prashna-muhurta/tajika-aspects-deeptamsha.md`). Readers should give these no weight. Related to the unverified Tajaka yogas item dated 2026-11-27. Done: the rule is settled and the rows follow it. [engine]
+- [ ] **P3 · 2026-12-25 · Station days differ by one day between the shared sky rows and the day tables.** For San Jose 2027, Mars retrograde (10 Jan), Mercury retrograde (9 Feb) and Mercury direct (3 Mar) flip a day apart in `transit_range_skies` rows and `day_tables` `motion`. Found by the sheet check of the January to March 2027 job-search reading of `75b0d618`. Done: both use the same instant, or the reader notes say which to trust.
+- [ ] **P3 · 2026-12-25 · Job-search scenario rows in doc 47 section 3.4a have no classical source and two conflicts.** The rows for sending an application, interviewing and signing are the project's own synthesis; the Mercury-retrograde avoid has no classical source in the notes; the rows favour Abhijit although `deep-research/tajika-prashna-muhurta/abhijit-and-day-muhurtas.md` excludes it on Wednesday; and the section cites B.V. Raman, whom `muhurta-events.md` marks as not read. Done: each row carries its source type, and the Wednesday exclusion is applied.
+- [ ] **P3 · 2026-12-25 · The Tithi Pravesha note credits the weekday year lord to P.V.R. Narasimha Rao.** His own paper (`pp_tp.pdf`) makes the hora lord the lord of the year. Rule table row 1 of `deep-research/dashas-other-and-annual/tithi-pravesha-chart-and-year-lord.md` now carries a note; the row itself still needs a primary source for the weekday rule.
+
+- **P3 · open · The blind career suite (`docs/techniques/career-blind/`) differs between `develop` and the
+  `feat/self-foundation-server` checkout.** `develop` tracks `00`–`09`, `11-reproduction-blueprint-…` and `12`, and its
+  `docs/techniques/README.md` lists those twelve. The checkout holds fourteen untracked files with a different `11`
+  (`11-career-money-adaptive-blind-engine.md`) plus `10-career-addon-adapters-…` and `13-career-weather-system-prompt-…`.
+  Cross-references break on one side or the other: the checkout's `11` cites
+  `10-stage7-personalization-and-humanizing-agent-technique.md` (nowhere); `12` cites the reproduction blueprint `11`
+  (absent in the checkout). Contradictions inside the suite: `09` says `planned`, the checkout's `11` says `built`; `07`
+  and `12` use W01–W56 for the horizon, `09` W01–W57; `12` §2.1 allows `lat`, `lon` and birth date and time from
+  `kundlis`, the checkout's `11` says never select `lat`/`lon`. Owner: docs. Done: one set of files on `develop`, the
+  index lists all of them, every reference resolves, the three contradictions are settled.
+  _Origin: Filed 2026-12-26 while documenting the career reading DAG (`docs/system-prompt/career/`)._
+- **P3 · open · Doc trees untracked in the `feat/self-foundation-server` checkout and absent from `develop`.**
+  `docs/system-prompt/planning/` (the canonical prompt workspace, 7 core files and 6 aspect blueprints),
+  `docs/reading-preparations/`, `docs/briefs/`, and `docs/change-log/` files `00`–`22`, `24` and `README.md` (which names
+  a `LOG.md` master ledger that exists nowhere; `develop` holds change-log rows 23 and 25–31 only). Owner: Sachin decides
+  (commit or discard each). Done: each tree is committed or removed; `LOG.md` exists or the README is corrected.
+  _Origin: Filed 2026-12-26 while committing the career reading DAG docs._
+- **P2 · open · The engine-name prohibition is not in every runtime system prompt.** `SOUL.md` §1 says the rule is inside the
+  system prompts sent to every agent. It is in `src/reading/prompts/persona.md`, `method.md`, `oracle/system.md`,
+  `common/reader-system.md`, `cards/oracle.md`, `cards/now.md` and the clarify prompt, but not in `readers/_shared.md`,
+  `synth.md` or the Self personalizers (`personalizer/self.md`, `self-v3.md`). The code backstops (`scrubEngineNames` in
+  `src/reading/oracle/flow.ts`, `redactEngineText` in `src/reading/self/v2/personalizerValidate.ts`) redact output, so no
+  leak is known. Owner: reading-dev. Done: the sentence in each prompt, or `SOUL.md` §1 reworded to name the backstops.
+  _Origin: Filed 2026-12-26 from a read-only prompt inventory (`docs/system-prompt/career/03`)._
