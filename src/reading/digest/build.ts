@@ -9,6 +9,7 @@
  * divisional chart (the vargas without `dignities.dN`), only planet cards are written for it: placing a sign in a house
  * would be a count from the lagna, which stays in the engine.
  */
+import { CARDS_STATE_AREA } from '../cards/types.js';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { SIGN_NAMES } from '../facts/constants.js';
 import { lordCode } from '../timeline/dashas.js';
@@ -1713,6 +1714,17 @@ export function buildDigest(prisma: PrismaClient, kundliId: string, opts: Digest
   return p;
 }
 
+/**
+ * A rebuilt digest makes the stored area results old, so they are dropped. Two kinds of row are not results and stay: a
+ * marker that says a build is running (dropping it let the page's next poll start a second, paid build of the same
+ * board), and the per-card state document (which cards are waiting to be read).
+ */
+export async function dropCachedAreaBuilds(prisma: PrismaClient, kundliId: string): Promise<void> {
+  await (prisma as unknown as { areaBuild?: { deleteMany?: (args: { where: Record<string, unknown> }) => Promise<unknown> } }).areaBuild
+    ?.deleteMany?.({ where: { kundli_id: kundliId, status: { not: 'building' }, area: { not: CARDS_STATE_AREA } } })
+    ?.catch(() => 0);
+}
+
 async function doBuild(prisma: PrismaClient, kundliId: string, opts: DigestBuildOptions): Promise<DigestBuildResult> {
   const t0 = Date.now();
   const startedAt = new Date();
@@ -1733,9 +1745,7 @@ async function doBuild(prisma: PrismaClient, kundliId: string, opts: DigestBuild
     const builtAt = new Date();
     await writeDigest(prisma, kundliId, rows, activation, builtAt, held);
     await deleteKundliTechniqueOutputs(prisma, kundliId).catch(() => 0);
-    await (prisma as unknown as { areaBuild?: { deleteMany?: (args: { where: { kundli_id: string } }) => Promise<unknown> } }).areaBuild
-      ?.deleteMany?.({ where: { kundli_id: kundliId } })
-      .catch(() => 0);
+    await dropCachedAreaBuilds(prisma, kundliId);
     const ms = Date.now() - t0;
     return { status: 'ready', rows: rows.length, activation: activation.length, ms };
   } catch (err) {
