@@ -239,6 +239,16 @@ Applies to every session and `/teamwork` swarm across `AIAstra_Server`, `AIAstra
 - Read and follow `SOUL.md` for all astrological reading synthesis, anti-sycophancy claim verification, and 4-tier (`Sattvic / Rajasic / Mediocre / Baseline`) behavioral playbooks.
 - **Vedic D9 (>36), Higher Divisional Charts & Active Timing (`docs/reading-engine/76`):** Follow `.agents/rules/vedic-d9-divisional-active-timing.md` (joint `D1 + D9` mutual confirmation above `D9_MATURITY_AGE_YEARS`, domain vargas `D10`/`D7`/`D30`/`D24`/`D20`, active 40+ Mahadasha + current-year Tithi Pravesha focus over static natal text) and `.agents/skills/dashboard-card-toolbar-vetting/SKILL.md` for card UI tools.
 
+## Happy Hours is a purist Panchang (Sachin, 2026-12-26)
+
+`docs/happy-hours/02`. On Happy Hours only, these replace the plain-words rule (reading-engine/45 §3.3):
+
+- The traditional names lead on every screen: Abhijit Muhurta, Rahu Kaal, Gulika Kaal. A gloss sits under, never instead.
+- Rahu Kaal is absolute. No code path may offer a beginning inside it. The order of rules is in
+  `src/reading/luckyTimes/rules.ts`; nothing auspicious begins on Amavasya or while Bhadra runs.
+- No weather map, scores or forecast tone. Each limb shows its significance, then the day gets one ruling.
+- Times are for where the person's phone is, kept only to about 10 km.
+
 ## We are making a Vedic astrology personal assistant (Sachin, 2026-11-05)
 
 Not a horoscope, not a dashboard of categories. Every screen, answer and agent follows these:

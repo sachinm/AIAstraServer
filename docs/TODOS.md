@@ -4753,7 +4753,7 @@ sunset on Drik Panchang's page for New York, Tuesday 22 Dec 2026 (doc 02 §3.3);
 confirm each before any change. Layer named on each item. Details and line numbers: doc
 `02-panchang-computation-and-engine-inventory.md`.
 
-- **P1 · open · AdAstra API · One day table per time zone: windows are up to about an hour off for people away from the
+- **P1 · built on `feat/happy-hours`, not deployed (phone location and about 80 cities; delete when live) · AdAstra API · One day table per time zone: windows are up to about an hour off for people away from the
   reference city.** `day_tables` holds five reference places (`LUCKY_REFERENCE_PLACES`, default New York, Chicago, Denver,
   San Jose, Pune) and `setPlace` accepts only one of those keys (`src/reading/luckyTimes/service.ts:91-100`). Every
   window except the tithi, star, yoga and karana change times is cut from the local sunrise and sunset. Sized with a
@@ -4813,3 +4813,19 @@ confirm each before any change. Layer named on each item. Details and line numbe
 - **P3 · open · Verification · The engine's sunrise has not been compared with a published almanac since E8 (v1.1.0).**
   Doc 47 §9a's comparison (3 to 6 minutes apart) predates the change. Owner: lucky. Done: one day at the five places
   re-run with `scripts/check-day-tables.ts`.
+
+## Filed 2026-12-26 by the Happy Hours build (`docs/happy-hours/02`)
+
+- **P1 · open · Release order.** The new screens need the new server; month names, moonrise and Bhadra spans need engine
+  `v1.5.0`; stored `day_tables` rows must then be pulled again (`scripts/pull-day-tables.ts`). Order: engine, server,
+  re-pull, web. The server works on `v1.4.5` rows meanwhile, without those fields. Owner: deploy session, on Sachin's yes.
+- **P1 · open · Verses unchecked.** The rules and significance tables cite Muhurta Chintamani by chapter from memory and the
+  common almanac lists; no verse was read (`rules.ts`, `significance.ts`). Deities of tithis differ between texts. Owner:
+  research. Done: each table checked against an edition, differences recorded.
+- **P2 · open · Strict days.** With every personal rule applied, about ten of thirty days hold a clear time for the test
+  birth. Sachin to confirm that Chandrashtama and an adverse Tara should close the whole day. Owner: Sachin.
+- **P2 · open · Birth time unknown.** Lagna and houses are shown for every birth; no stored flag marks an uncertain time.
+  Owner: reading-dev. Done: they are withheld when the time is not known.
+- **P2 · open · "How did it go?"** The one-tap follow-up of the plan's Stage 3 is not built. Owner: reading-dev.
+- **P3 · open · New place, first visit.** The first day is one short engine call; thirty days take three calls. Not timed
+  on the live engine. Owner: lucky.

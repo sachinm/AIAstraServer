@@ -111,7 +111,9 @@ export function ruling(row: DayRow, personal: PersonalDay | undefined, fmt: (min
   const day = restraints(row, personal).filter((r) => r.order !== 1 && !['yamaganda', 'gulika_kaal', 'dur_muhurta', 'varjyam'].includes(r.kind) && r.from < sun.to && r.to > sun.from);
   const top = day[0] ?? null;
   const best = open.find((f) => f.kind === 'abhijit') ?? open.find((f) => f.kind === 'amrit_kalam') ?? open[0] ?? null;
-  if (!best) return { verdict: 'none', by: top?.kind ?? null, line: top ? RESTRAINT[top.kind].line : 'No clear time to begin in daylight today.', best: null };
+  const also = [...new Set(day.slice(1).map((r) => r.kind))].filter((k) => k !== top?.kind).map((k) => RESTRAINT[k].name);
+  const more = also.length ? ` ${also.join(' and ')} ${also.length > 1 ? 'fall' : 'falls'} today too.` : '';
+  if (!best) return { verdict: 'none', by: top?.kind ?? null, line: top ? `${RESTRAINT[top.kind].line}${more}` : 'No clear time to begin in daylight today.', best: null };
   const at = `${best.name}, ${fmt(best.from)} to ${fmt(best.to)}`;
   if (top) {
     const late = top.from <= sun.from && top.to < sun.to;
