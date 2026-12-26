@@ -12,9 +12,9 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { getLuckyHorizonDays, getLuckyRangeAheadDays } from '../../config/env.js';
 import { withAgentRun } from '../../agents/registry.js';
-import { DAY_TABLE_PLACES, dayTablePlaceKey, resolvePlacePreset, standardOffsetHours } from './places.js';
+import { DAY_TABLE_PLACES, REFERENCE_PLACE_KEYS, geoPlaceKey, placeByKey, dayTablePlaceKey, resolvePlacePreset, standardOffsetHours } from './places.js';
 import { scenarioById, scenarioCatalog, SCENARIOS } from './scenarios.js';
-import { avoidBands, dayLimbs, localMinutes, nowState, scenarioDay, toMin, type ChartMarks, type DayLimb, type DayRow, type FunctionalNature, type PersonalDay, type Window } from './windows.js';
+import { avoidBands, dayLimbs, localMinutes, nowState, scenarioDay, toMin, type ChartMarks, type DayLimb, type DayRow, type FunctionalNature, type NatalSigns, type PersonalDay, type Window } from './windows.js';
 
 export const RANGE_BACK_DAYS = 7;
 export const RANGE_AHEAD_DAYS = 14;
@@ -53,7 +53,7 @@ export interface LuckyDeps {
   now?: () => Date;
 }
 
-const addDays = (iso: string, n: number): string => {
+export const addDays = (iso: string, n: number): string => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
@@ -77,13 +77,15 @@ export async function getSetup(deps: LuckyDeps, userId: string) {
   ]);
   return {
     place: pref?.place_key && placeKeyToPreset(pref.place_key) ? placeKeyToPreset(pref.place_key) : null,
+    placeName: pref?.place_key ? (placeByKey(placeKeyToPreset(pref.place_key) ?? '')?.name ?? null) : null,
     places: Object.entries(DAY_TABLE_PLACES).map(([key, p]) => ({ key, name: p.name })),
     scenarios: scenarioCatalog(),
     picks: picks.filter((p) => scenarioById(p.scenario_id)).map((p) => ({ scenario: p.scenario_id, shown: p.shown, answers: p.answers })),
   };
 }
 
-function placeKeyToPreset(placeKey: string): string | null {
+export function placeKeyToPreset(placeKey: string): string | null {
+  if (placeKey.startsWith('geo:')) return placeByKey(placeKey) ? placeKey : null;
   for (const [key, p] of Object.entries(DAY_TABLE_PLACES)) if (dayTablePlaceKey(p) === placeKey) return key;
   return null;
 }
@@ -96,6 +98,15 @@ export async function setPlace(deps: LuckyDeps, userId: string, preset: string):
   await deps.prisma.luckyPref.upsert({ where: { user_id: userId }, create: { user_id: userId, place_key }, update: { place_key, updated_at: new Date() } });
   clearLuckyRangeCache(userId);
   return true;
+}
+
+/** The person's place from their device (with their permission): stored rounded, never as a city they did not name. */
+export async function setDevicePlace(deps: LuckyDeps, userId: string, at: { lat?: unknown; lon?: unknown; tz?: unknown }): Promise<string | null> {
+  const key = geoPlaceKey(at.lat, at.lon, at.tz);
+  if (!key) return null;
+  await deps.prisma.luckyPref.upsert({ where: { user_id: userId }, create: { user_id: userId, place_key: key }, update: { place_key: key, updated_at: new Date() } });
+  clearLuckyRangeCache(userId);
+  return placeByKey(key)!.name;
 }
 
 export type PickResult = { status: 'ok'; pick: { scenario: string; shown: boolean; answers: unknown } } | { status: 'unknown' | 'exists' | 'not_found' };
@@ -153,17 +164,20 @@ export function clampRange(today: string, from?: string, to?: string): { from: s
 }
 
 /** Pull the missing months for a place (agent `lucky.day_tables`). Returns the dates written. */
-async function pullDayTables(deps: LuckyDeps, userId: string | null, preset: string, missing: string[]): Promise<number> {
+export async function pullDayTables(deps: LuckyDeps, userId: string | null, preset: string, missing: string[]): Promise<number> {
   if (!deps.engine || missing.length === 0) return 0;
-  const place = DAY_TABLE_PLACES[preset]!;
+  const place = placeByKey(preset)!;
   const placeKey = dayTablePlaceKey(place);
   const months = [...new Set(missing.map(monthOf))].slice(0, 2);
   return withAgentRun(deps.prisma, 'lucky.day_tables', { userId, task: `pull ${preset} ${months.join(',')}`, input: { preset, months }, technique: 'lucky.day_tables' }, async () => {
     let written = 0;
     const charts: Array<{ type: string; variant: string; calc_version: string | null }> = [];
     for (const m of months) {
-      const from = m;
-      const to = monthEnd(m);
+      // a reference place is shared by a whole zone, so its month is pulled at once; any other city only what was asked
+      const inMonth = missing.filter((d) => monthOf(d) === m).sort();
+      const whole = REFERENCE_PLACE_KEYS.includes(preset);
+      const from = whole ? m : inMonth[0]!;
+      const to = whole ? monthEnd(m) : inMonth[inMonth.length - 1]!;
       const raw = (await deps.engine!('muhurta', { lat: place.lat, lon: place.lon, tz: standardOffsetHours(place.tzName), params: { from, to, tz_name: place.tzName } })) as { days?: DayRow[]; data?: { days?: DayRow[] } };
       const days = raw?.days ?? raw?.data?.days ?? [];
       const version = (await deps.prisma.chartDataType.findUnique({ where: { id: 'muhurta' }, select: { calc_version: true } }).catch(() => null))?.calc_version ?? null;
@@ -198,13 +212,13 @@ export async function prepullUniversalDayTables(
 ): Promise<{ horizonDays: number; places: Array<{ preset: string; placeKey: string; from: string; to: string; stored: number; written: number; missing: number }> }> {
   const at = (deps.now ?? (() => new Date()))();
   const horizonDays = getLuckyHorizonDays();
-  const keys = presets ?? Object.keys(DAY_TABLE_PLACES);
+  const keys = presets ?? REFERENCE_PLACE_KEYS;
   const places: Array<{ preset: string; placeKey: string; from: string; to: string; stored: number; written: number; missing: number }> = [];
 
   for (const rawKey of keys) {
     const preset = resolvePlacePreset(rawKey);
     if (!preset) continue;
-    const place = DAY_TABLE_PLACES[preset]!;
+    const place = placeByKey(preset)!;
     const placeKey = dayTablePlaceKey(place);
     const { date: localToday } = localMinutes(at, place.tzName);
     const from = todayOverride ?? localToday;
@@ -231,37 +245,52 @@ export async function prepullUniversalDayTables(
 }
 
 /** The person's tara and chandra bala per day for the months in range (agent `lucky.day_overlay`). */
-type Natal = { kundliId: string; fields: Record<string, unknown> } | null;
+interface GradePayload {
+  natal?: NatalSigns;
+  days?: Array<{ date?: string; tara?: PersonalDay['tara']; chandra_bala?: PersonalDay['chandra_bala']; grade?: unknown; planets?: Record<string, { sign_index: number; natal_house: number; house_from_moon: number; house_from_sun?: number; retrograde?: boolean | null }> }>;
+}
 
-async function personalDays(deps: LuckyDeps, userId: string, preset: string, dates: string[], natal: Natal): Promise<Map<string, PersonalDay>> {
+export type Natal = { kundliId: string; fields: Record<string, unknown> } | null;
+
+export async function personalDays(deps: LuckyDeps, userId: string, preset: string, dates: string[], natal: Natal): Promise<Map<string, PersonalDay>> {
   const out = new Map<string, PersonalDay>();
-  const place = DAY_TABLE_PLACES[preset]!;
+  const place = placeByKey(preset)!;
   const placeKey = dayTablePlaceKey(place);
   if (!natal) return out;
   const months = [...new Set(dates.map(monthOf))];
   for (const m of months) {
     let row = await deps.prisma.kundliDayOverlay.findUnique({ where: { kundli_id_place_key_month: { kundli_id: natal.kundliId, place_key: placeKey, month: new Date(`${m}T00:00:00Z`) } } }).catch(() => null);
-    if (!row && deps.engine) {
+    // rows pulled before the personal Panchang hold no houses: pull them again
+    const complete = !!(row?.payload as { natal?: unknown } | null)?.natal;
+    if (!complete && deps.engine) {
       try {
-        const ctx = { userId, task: `overlay ${preset} ${m}`, input: { preset, month: m }, technique: 'lucky.personal_overlay', kundliId: natal.kundliId, charts: [{ type: 'muhurta', variant: m.slice(0, 7) }] };
+        const ctx = { userId, task: `overlay ${preset} ${m}`, input: { preset, month: m }, technique: 'lucky.personal_overlay', kundliId: natal.kundliId, charts: [{ type: 'daily_grade', variant: m.slice(0, 7) }] };
         row = await withAgentRun(deps.prisma, 'lucky.day_overlay', ctx, async () => {
-          const raw = (await deps.engine!('muhurta', { lat: place.lat, lon: place.lon, tz: standardOffsetHours(place.tzName), params: { from: m, to: monthEnd(m), tz_name: place.tzName, ...natal.fields } })) as { days?: unknown[]; data?: { days?: unknown[] } };
-          const days = (raw?.days ?? raw?.data?.days ?? []) as Array<{ date?: string; tara?: unknown; chandra_bala?: unknown; grade?: unknown }>;
-          const payload = { days: days.map((d) => ({ date: d.date, tara: d.tara ?? null, chandra_bala: d.chandra_bala ?? null, grade: d.grade ?? null })) };
+          // `daily_grade` gives the same tara, chandra bala and grade as `muhurta` at noon, with every graha's house, in a
+          // fraction of the time
+          const raw = (await deps.engine!('daily_grade', { lat: place.lat, lon: place.lon, tz: standardOffsetHours(place.tzName), params: { from: m, to: monthEnd(m), tz_name: place.tzName, ...natal.fields } })) as GradePayload & { data?: GradePayload };
+          const body = raw?.days ? raw : (raw?.data ?? {});
+          const payload = {
+            natal: body.natal ?? null,
+            days: (body.days ?? []).map((d) => ({
+              date: d.date, tara: d.tara ?? null, chandra_bala: d.chandra_bala ?? null, grade: d.grade ?? null,
+              houses: Object.fromEntries(Object.entries(d.planets ?? {}).map(([code, p]) => [code, { sign: p.sign_index, lagna: p.natal_house, moon: p.house_from_moon, sun: p.house_from_sun ?? null, retro: p.retrograde ?? false }])),
+            })),
+          } as object as { natal: NatalSigns | null; days: PersonalDay[] };
           const source_hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
           const saved = await deps.prisma.kundliDayOverlay.upsert({
             where: { kundli_id_place_key_month: { kundli_id: natal.kundliId, place_key: placeKey, month: new Date(`${m}T00:00:00Z`) } },
-            create: { kundli_id: natal.kundliId, place_key: placeKey, month: new Date(`${m}T00:00:00Z`), source_hash, payload },
-            update: { source_hash, payload, fetched_at: new Date() },
+            create: { kundli_id: natal.kundliId, place_key: placeKey, month: new Date(`${m}T00:00:00Z`), source_hash, payload: payload as object },
+            update: { source_hash, payload: payload as object, fetched_at: new Date() },
           });
           return { value: saved, output: { days: payload.days.length, writes: ['kundli_day_overlays:1'] } };
         });
       } catch {
-        row = null;
+        // keep what is stored
       }
     }
-    const days = ((row?.payload as { days?: Array<{ date?: string; tara?: PersonalDay['tara']; chandra_bala?: PersonalDay['chandra_bala'] }> } | null)?.days ?? []);
-    for (const d of days) if (d.date) out.set(d.date, { tara: d.tara ?? null, chandra_bala: d.chandra_bala ?? null });
+    const stored = row?.payload as { natal?: NatalSigns | null; days?: Array<PersonalDay & { date?: string }> } | null;
+    for (const d of stored?.days ?? []) if (d.date) out.set(d.date, { tara: d.tara ?? null, chandra_bala: d.chandra_bala ?? null, houses: d.houses ?? null, natal: stored?.natal ?? null });
   }
   return out;
 }
@@ -288,7 +317,7 @@ export async function getRange(deps: LuckyDeps, userId: string, q: { from?: stri
   const pref = await deps.prisma.luckyPref.findUnique({ where: { user_id: userId } });
   const preset = pref ? placeKeyToPreset(pref.place_key) : null;
   if (!preset) return { status: 'no_place' };
-  const place = DAY_TABLE_PLACES[preset]!;
+  const place = placeByKey(preset)!;
   const placeKey = dayTablePlaceKey(place);
   const at = (deps.now ?? (() => new Date()))();
   const { date: today, minutes: nowMin } = localMinutes(at, place.tzName);

@@ -7,6 +7,7 @@
  * day with plain-word reason keys. Node only cuts the engine's windows by the engine's avoid bands and adds the scores
  * the scenario table (scenarios.ts, cited) assigns; it derives no astrological value.
  */
+import { abhijitHolds, dayRestraints } from './rules.js';
 import { getLuckyRetrogradeAvoidMap } from '../../config/env.js';
 import { isAmritaSiddhi, karanaName, normalizeStarGroup, normalizeTithiGroup, scenarioById, starGroupOf, tithiGroupOf, yogaName, type KaranaName, type Lord, type ScenarioRule, type StarGroup, type TithiGroup, type Weekday, type YogaName } from './scenarios.js';
 
@@ -46,6 +47,23 @@ export interface DayRow {
   varjyam?: Span[];
   muhurtas?: Array<Span & { name?: string; good?: boolean }>;
   horas?: Array<Span & { lord?: string }>;
+  /** the 8 day and 8 night choghadiya (North Indian scheme) */
+  choghadiya?: Array<Span & { name?: string; good?: boolean }>;
+  nishita?: Span;
+  vijaya_day?: Span;
+  /** engine v1.5.0, the Panchang day; absent on rows pulled before it */
+  next_sunrise?: Clock;
+  moonrise?: Clock | null;
+  moonset?: Clock | null;
+  tithis?: LimbAtNoon[];
+  nakshatras?: LimbAtNoon[];
+  moon_signs?: SignSpan[];
+  sun_signs?: SignSpan[];
+  at_sunrise?: { tithi?: LimbAtNoon; nakshatra?: LimbAtNoon; yoga?: LimbAtNoon; karana?: LimbAtNoon };
+  bhadra?: Array<{ start_hours?: number; end_hours?: number }>;
+  calendar?: HinduDate;
+  disha_shool?: string;
+  abhijit_exception?: string | null;
   /** Full day yoga and karana spans when provided by the engine (E6), with fallback to panchanga_at_noon. */
   yogas?: LimbAtNoon[];
   karanas?: LimbAtNoon[];
@@ -61,6 +79,23 @@ export interface DayRow {
     /** the engine's karana at noon, with its span */
     karana?: LimbAtNoon;
   };
+}
+
+export interface SignSpan {
+  sign_index: number;
+  start_hours?: number;
+  end_hours?: number;
+}
+
+export interface HinduDate {
+  amanta: { number: number; name: string };
+  purnimanta: { number: number; name: string };
+  adhika: boolean;
+  nija: boolean;
+  paksha: string;
+  lunar_day: number;
+  vikram_samvat: number;
+  shaka_samvat: number;
 }
 
 export interface LimbAtNoon {
@@ -105,27 +140,39 @@ export interface ChartMarks {
 export interface PersonalDay {
   tara?: { name?: string; good?: boolean | null } | null;
   chandra_bala?: { house_from_moon?: number; good?: boolean | null } | null;
+  /** each graha's sign that day and its house from the Lagna, the birth Moon and the birth Sun (the engine's) */
+  houses?: Record<string, { sign: number; lagna: number; moon: number; sun: number | null; retro: boolean }> | null;
+  natal?: NatalSigns | null;
+}
+
+/** The person's birth signs and star as the engine returned them. */
+export interface NatalSigns {
+  moon_sign_index: number;
+  moon_star_number: number;
+  lagna_sign_index: number;
+  sun_sign_index?: number;
 }
 
 /** Minutes from local midnight of the row's date. */
 export function toMin(v: T | undefined): number {
   if (v == null) return NaN;
   if (typeof v === 'string') {
-    const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(v.trim());
-    return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3] ?? 0) / 60 : NaN;
+    // the engine writes a time past midnight as "01:30:00 (+1)"
+    const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*\(([+-]\d)\))?$/.exec(v.trim());
+    return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3] ?? 0) / 60 + Number(m[4] ?? 0) * 1440 : NaN;
   }
   if (typeof v.hours === 'number') return v.hours * 60;
   if (typeof v.time === 'string') return toMin(v.time) + (v.day_offset ?? 0) * 1440;
   return NaN;
 }
 
-interface Range {
+export interface Range {
   from: number;
   to: number;
 }
 
 /** A span as minutes; an end earlier than its start is read as past midnight. */
-function rangeOf(s: Span | undefined): Range | null {
+export function rangeOf(s: Span | undefined): Range | null {
   if (!s) return null;
   const from = toMin(s.start);
   let to = toMin(s.end);
@@ -134,12 +181,12 @@ function rangeOf(s: Span | undefined): Range | null {
   return { from, to };
 }
 
-/** The horas in time order, unwrapped past midnight. */
-function horaRanges(row: DayRow): Array<Range & { lord: string }> {
-  const out: Array<Range & { lord: string }> = [];
+/** Consecutive parts of a day in time order, unwrapped past midnight. */
+export function unwrapParts<P extends Span>(parts: readonly P[] | undefined): Array<Range & { part: P }> {
+  const out: Array<Range & { part: P }> = [];
   let shift = 0;
   let last = -Infinity;
-  for (const h of row.horas ?? []) {
+  for (const h of parts ?? []) {
     let from = toMin(h.start) + shift;
     if (from < last - 1) {
       shift += 1440;
@@ -147,10 +194,14 @@ function horaRanges(row: DayRow): Array<Range & { lord: string }> {
     }
     let to = toMin(h.end) + shift;
     if (to < from) to += 1440;
-    if (Number.isFinite(from) && Number.isFinite(to)) out.push({ from, to, lord: h.lord ?? '' });
+    if (Number.isFinite(from) && Number.isFinite(to)) out.push({ from, to, part: h });
     last = from;
   }
   return out;
+}
+
+function horaRanges(row: DayRow): Array<Range & { lord: string }> {
+  return unwrapParts(row.horas).map(({ from, to, part }) => ({ from, to, lord: part.lord ?? '' }));
 }
 
 export type AvoidKind = 'rahu_kalam' | 'yamagandam' | 'gulikai' | 'durmuhurtam' | 'varjyam';
@@ -345,7 +396,7 @@ export function scenarioDay(row: DayRow, rule: ScenarioRule, personal?: Personal
   const to = rule.hours[1] * 60;
   const bands = avoidBands(row);
   const goods = {
-    abhijit: rangeOf(row.abhijit),
+    abhijit: abhijitHolds(row) ? rangeOf(row.abhijit) : null,
     amrita: (row.amrita_gadiya ?? []).map(rangeOf).filter((r): r is Range => !!r),
     brahma: rangeOf(row.brahma_muhurta),
   };
@@ -355,7 +406,8 @@ export function scenarioDay(row: DayRow, rule: ScenarioRule, personal?: Personal
   const avoidedYogas = limbs.yogas.filter((y) => rule.yogaAvoid.includes(y.name));
   const avoidedKaranas = limbs.karanas.filter((k) => rule.karanaAvoid.includes(k.name));
   // the general gate: an avoided yoga or karana is cut out of every candidate like an avoid band
-  const gates: Range[] = [...avoidedYogas.map((y) => y.span), ...avoidedKaranas.map((k) => k.span)];
+  // Amavasya, Bhadra, a Rikta tithi, Vyatipata and Vaidhriti are absolute for every act (docs/happy-hours/02 §2)
+  const gates: Range[] = [...dayRestraints(row), ...avoidedYogas.map((y) => y.span), ...avoidedKaranas.map((k) => k.span)];
   const functional = chart?.functional ?? null;
   const runningSet = chart?.runningLords?.length ? new Set(chart.runningLords.map((l) => l.toLowerCase())) : null;
   const amritaSiddhi = isAmritaSiddhi(weekday, starNo);
@@ -487,7 +539,7 @@ export function nowState(row: DayRow, nowMin: number): NowState {
   const band = avoidBands(row).find((b) => nowMin >= b.from && nowMin < b.to);
   if (band) return { kind: 'avoid', band: band.kind, until: Math.round(band.to) };
   const named: Array<[('abhijit' | 'amrita' | 'brahma'), Range | null]> = [
-    ['abhijit', rangeOf(row.abhijit)],
+    ['abhijit', abhijitHolds(row) ? rangeOf(row.abhijit) : null],
     ['brahma', rangeOf(row.brahma_muhurta)],
     ...(row.amrita_gadiya ?? []).map((a) => ['amrita', rangeOf(a)] as ['amrita', Range | null]),
   ];
