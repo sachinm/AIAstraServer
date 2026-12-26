@@ -1,6 +1,6 @@
 /**
  * Gemini chat – REST `streamGenerateContent` with system prompt from DB and the same Kundli packaging as Groq.
- * Uses Gemini explicit cachedContents when a valid DynamoDB pointer exists.
+ * Sends the chart with every call: nothing is stored at the provider (the 7-day login cache was removed 2026-12-25).
  */
 import type { PrismaClient } from '@prisma/client';
 import { Agent, fetch as undiciFetch } from 'undici';
@@ -19,12 +19,9 @@ import {
   getGeminiUndiciHeadersTimeoutMs,
   getChatKundliContextMode,
 } from '../config/env.js';
-import {
-  ensureGeminiCacheForUser,
-  GEMINI_CONCISE_ANSWER_APPENDIX,
-  isGeminiCacheEnabled,
-  resolveGeminiCacheNameForChat,
-} from './geminiCacheService.js';
+
+const GEMINI_CONCISE_ANSWER_APPENDIX =
+  'Prefer concise answers: lead with a brief direct reply, keep chart analysis focused, and avoid unnecessary length.';
 
 const GEMINI_CHAT_SYSTEM_PROMPT_NAME = 'pvr_oracle';
 
@@ -250,42 +247,16 @@ export async function chatWithGemini(
   const t0 = Date.now();
   let tAfterPrompt = t0;
   let tAfterKundli = t0;
-  let tAfterCache = t0;
 
   const maxOutputTokens = getGeminiMaxOutputTokens();
   const temperature = getGeminiTemperature();
   const topP = getGeminiTopP();
 
-  let cacheName: string | null = null;
-  if (isGeminiCacheEnabled()) {
-    try {
-      cacheName = await resolveGeminiCacheNameForChat(prisma, userId);
-    } catch (err) {
-      console.error(
-        JSON.stringify({
-          msg: 'geminiCache resolve failed',
-          error: (err as Error).message,
-        })
-      );
-      cacheName = null;
-    }
-  }
-  tAfterCache = Date.now();
-
   let requestBody: Record<string, unknown>;
   let kundliCharCount = 0;
-  let usedCache = false;
+  const usedCache = false;
 
-  if (cacheName) {
-    usedCache = true;
-    tAfterPrompt = tAfterCache;
-    tAfterKundli = tAfterCache;
-    requestBody = {
-      cachedContent: cacheName,
-      contents: [{ role: 'user', parts: [{ text: userQuestion.trim() }] }],
-      generationConfig: buildGeminiGenerationConfig(),
-    };
-  } else {
+  {
     const systemPromptBase = await loadSystemPrompt(prisma, GEMINI_CHAT_SYSTEM_PROMPT_NAME);
     tAfterPrompt = Date.now();
     const systemPrompt = `${String(systemPromptBase ?? '').trimEnd()}\n\n${GEMINI_CONCISE_ANSWER_APPENDIX}`;
@@ -325,10 +296,6 @@ export async function chatWithGemini(
       contents,
       generationConfig: buildGeminiGenerationConfig(),
     };
-
-    if (isGeminiCacheEnabled()) {
-      void ensureGeminiCacheForUser(prisma, userId);
-    }
   }
 
   const streamPath = getGeminiStreamGenerateContentUrl();
@@ -338,7 +305,6 @@ export async function chatWithGemini(
     stream: true,
     alt: 'sse',
     usedCache,
-    ...(usedCache ? { cachedContent: cacheName } : {}),
     ...requestBody,
   };
 
@@ -390,7 +356,6 @@ export async function chatWithGemini(
       usedCache,
       promptLoadMs: tAfterPrompt - t0,
       kundliFetchMs: tAfterKundli - tAfterPrompt,
-      cacheResolveMs: tAfterCache - t0,
       geminiCallMs: tEnd - tBeforeGemini,
       totalMs: tEnd - t0,
       kundliCharCountApprox: kundliCharCount,

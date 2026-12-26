@@ -16,7 +16,8 @@ const arg = (n: string) => (argv.indexOf(n) >= 0 ? argv[argv.indexOf(n) + 1] : u
 const YES = argv.includes('--yes-spend');
 const KUNDLI = arg('--kundli') ?? '75b0d618-90b7-4db6-bff8-cc7bb0ed561f';
 const CAP = Number(arg('--cap') ?? 0.25);
-const TTL = Number(arg('--ttl') ?? 600);
+// never above 30 minutes: nothing is stored at the provider longer than that (rule, 2026-12-25)
+const TTL = Math.min(Number(arg('--ttl') ?? 600), 1800);
 const OUT = arg('--out') ?? 'docs/reading-engine/replays/71-phase0';
 const MODEL = process.env.READING_MODEL_ORACLE?.trim() || 'gemini-3.8-flash';
 const KEY = process.env.GEMINI_API_KEY?.trim() ?? '';

@@ -8,7 +8,7 @@ import { questionGate, type BoardChargeOutcome, type PlanStatus, type QuestionGa
 import { SELF_CONFIRM_PREFIX, SELF_CONFIRM_ANSWERS, SELF_CONFIRM_CLAIM_RE, writeFacts } from '../../../profile/facts.js';
 import { loadProfilePack } from '../../person/profile.js';
 import { defaultQueueDigest } from '../../area/boardService.js';
-import { queueSelfReadingBuild, readBuildMarker, readBuildMarkerDetail, type BuildMarkerState, type QueueOutcome } from '../buildEvent.js';
+import { awaitingFirstCards, queueSelfReadingBuild, readBuildMarker, readBuildMarkerDetail, type BuildMarkerState, type QueueOutcome } from '../buildEvent.js';
 import { buildView, type QueueMarkerView, type SelfV2BuildView, type V2MarkerView } from '../v2/progress.js';
 import { readSelfV2Marker } from '../v2/store.js';
 import { parseApplicability, resolveClockV2, type ApplicabilityRow, type ClockResolutionV2, type SystemPresence } from '../clock.js';
@@ -171,6 +171,9 @@ export async function getSelfV2(deps: SelfV2Deps, userId: string): Promise<GetSe
     } else if (gate.locked) {
       // doc 11 §4.8: no reading starts while the chart is being prepared or another build runs; nothing is queued
       status = lockedStatus(gate);
+    } else if (await awaitingFirstCards(prisma, kundli.id, 'self', now)) {
+      // the first reading starts once the cards are chosen: nothing is queued and the page does not poll for one
+      status = 'ok';
     } else {
       queued = await (deps.queueBuild ?? defaultQueueBuild)(prisma, userId, kundli.id, clock.primary);
       status = 'pending';

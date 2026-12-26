@@ -8,7 +8,6 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
-vi.mock('../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: vi.fn(async () => undefined) }));
 vi.mock('../../src/reading/data/factsBuilder.js', () => ({ scheduleFactsBuild: vi.fn() }));
 
 import { processKundliSyncQueue } from '../../src/services/kundliQueueService.js';

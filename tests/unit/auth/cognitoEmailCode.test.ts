@@ -78,9 +78,6 @@ vi.mock('../../../src/services/kundliQueueService.js', () => ({
   enqueueKundliSync: vi.fn(async () => undefined),
   processKundliSyncQueue: vi.fn(async () => undefined),
 }));
-vi.mock('../../../src/services/geminiCacheService.js', () => ({
-  ensureGeminiCacheForUser: vi.fn(async () => undefined),
-}));
 vi.mock('../../../src/graphql/context.js', () => ({
   getJwtSecret: () => 'unit-test-jwt-secret',
 }));

@@ -14,7 +14,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
-import { getKundliDigestEventToken } from '../../config/env.js';
+import { getCardsReadMin, getKundliDigestEventToken, isCardsReadEnabled } from '../../config/env.js';
+import { readCardsState } from '../cards/state.js';
+import { readLayout } from './v3/layout.js';
 import { queueLog, queueLogError } from '../../lib/queueLogger.js';
 import { questionGate, type QuestionGate } from '../../billing/questionGate.js';
 import { settleLensRefreshes, type LensSettleGate } from '../boards/lensRefreshSettle.js';
@@ -355,6 +357,25 @@ async function defaultReadingGate(prisma: PrismaClient, kundliId: string, opts: 
 }
 
 /**
+ * True while the You board's first reading must wait: it was never built, the person has not saved at least
+ * CARDS_READ_MIN cards, and no card is waiting to be read (Sachin, 2026-12-26). A failed read says false.
+ */
+export async function awaitingFirstCards(prisma: PrismaClient, kundliId: string, board: ReadingBoardId, now: Date): Promise<boolean> {
+  if (board !== 'self' || !isCardsReadEnabled()) return false;
+  try {
+    const built = await prisma.areaBuild.findFirst({ where: { kundli_id: kundliId, area: { in: [markerArea(board), 'self.v2'] }, status: 'ready' }, select: { kundli_id: true } });
+    if (built) return false;
+    const layout = await readLayout(prisma, kundliId);
+    if (layout.chosen && layout.cards.length >= getCardsReadMin()) return false;
+    const state = await readCardsState(prisma, kundliId, now);
+    return !Object.values(state.cards ?? {}).some((c) => c?.state === 'queued');
+  } catch (e) {
+    queueLogError({ event: 'reading_build_cards_check_failed', kundli_id: kundliId, board, error: (e as Error).message?.slice(0, 300) });
+    return false;
+  }
+}
+
+/**
  * Queue one board's reading build for a person unless one is running or failed in the last half hour, or the reading
  * gate is locked. Marks the marker `building` first, so the next poll sees it even before the invocation starts. Never
  * throws, never waits for the build.
@@ -365,6 +386,10 @@ export async function queueSelfReadingBuild(deps: QueueDeps, userId: string, kun
   // a build marked on another clock (the person switched clocks since) does not hold this one back (doc 66 §4.4)
   const otherClock = Boolean(opts.clock && marker.clock && marker.clock !== opts.clock);
   if (marker.state === 'building' && !otherClock) return 'already_building';
+  if (await awaitingFirstCards(deps.prisma, kundliId, board, now)) {
+    queueLog({ event: 'reading_build_awaiting_cards', kundli_id: kundliId, board });
+    return 'skipped';
+  }
   // the one gate every queue door asks (doc 11 §4.8): a chart not ready, or a build running elsewhere, queues nothing
   // the door names its board: with READING_PREP=1 the gate's per-dashboard fallback reads it (READING_PREP=0: ignored)
   const gate = await (deps.readingGate ?? defaultReadingGate)(deps.prisma, kundliId, { dashboard: board }).catch(() => ({ locked: false }));

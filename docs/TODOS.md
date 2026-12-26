@@ -1595,6 +1595,66 @@ gap or overlap per planet, and no stay disagrees with the sky's sign on any date
   43,414 prompt tokens and $0.05 / $0.013. `withAgentRun` is given `tokensIn/tokensOut/costUsd` by the Oracle stage; the
   columns stay 0, so the Agents page and any spend cap read from `agent_runs` under-count. Owner: reading-dev. Done:
   the row carries the tokens and cost the stage summary carries.
+- **P1 · in progress (removed in code 2026-12-25, not deployed) · The old login-time Gemini cache stored every person's chart for 7 days and billed storage every hour.**
+  Done so far (`docs/change-log/23-gemini-7-day-cache-removed-2026-12-25.md`): live Lambda `GEMINI_CACHE_ENABLED=0`
+  (2026-12-25 21:25 UTC), the two stored charts deleted at Gemini (19,656 and 19,618 tokens, the only caches on the
+  key), `geminiCacheService.ts` and its callers deleted, the reading cache fixed at 30 minutes and never renewed
+  (`MAX_CACHE_LIFE_MS`, commits `320a50f` and the one after). Left: commit and deploy the code; decide on the DynamoDB table `aiastra-gemini-cache` and the
+  unused Lambda variables `GEMINI_CACHE_TABLE`, `GEMINI_CACHE_TTL_SECONDS`; confirm on the bill that 26 Dec onward has
+  no storage line. Delete this item when deployed. What was found:
+  `src/services/geminiCacheService.ts` `ensureGeminiCacheForUser` runs on login, signup, profile completion and kundli
+  completion (`authService.ts:179,367`, `profileService.ts:105`, `kundliQueueService.ts:458`). The live Lambda
+  `aiastra-server-api` has `GEMINI_CACHE_ENABLED=1`, `GEMINI_CACHE_TABLE=aiastra-gemini-cache`,
+  `GEMINI_CACHE_TTL_SECONDS=604800`, model `gemini-3.8-flash` (read 2026-12-25). Only the old chat path
+  (`geminiChatService.ts:262`, via `chatLlmService.ts`) reads it. On 2026-12-25 the DynamoDB table held two unexpired
+  pointers: user `8a085ebd` / kundli `201d5c53` (made 2026-12-19 08:43 UTC) and user `5c4a5043` / kundli `400bd04f`
+  (made 2026-12-19 17:34 UTC), both expiring 2026-12-26. Sachin's billing chart shows a flat ~$0.47 a day for 20–24 Dec
+  with no model call recorded after 19 Dec, and ~$0.235 on the one day when a single cache was alive; the match is an
+  inference, not confirmed against the provider's cache list or the bill's SKU. Owner: reading-dev, Sachin decides.
+  Done: the cache is off (`GEMINI_CACHE_ENABLED=0`) or its TTL is minutes, and the bill shows no storage line on a day
+  with no logins. Added the same day from the Lambda logs: `geminiCache created` was logged six times in four days
+  for two people (2026-12-16 23:38:17 and 23:38:33; 12-18 07:02; 12-19 08:43; 12-19 17:34:25 and 17:34:34, all UTC),
+  so it is made twice within seconds at signup (several callers race, or the hash changes as chart data lands) and
+  again on each return visit instead of reusing the one that is still valid; the delete of the replaced cache swallows
+  every error (`deleteRemoteCachedContent`). After 2026-12-19 18:10 UTC there are no signed-in requests, no builds and
+  no model lines in the logs (3,137 lines), only cold starts, anonymous landing visits and scanners.
+  _Origin: Filed 2026-12-25 by the December spend trace (branch `feat/self-foundation-server`)._
+- **P1 · open · The You board rebuilds on every return visit on a new day, and most of those rebuilds fail.** Kundli
+  `201d5c53`: built 2026-12-16, rebuilt 12-18 07:04 UTC (`area_builds` `self.v2` failed "oracle failed") and 12-19
+  09:52 UTC (failed "oracle partial"); kundli `400bd04f` first build 12-19 17:36 failed "personalizer failed". Each
+  build is keyed by `as_of` (the day), so a stored board is not reused the next day. 12 of the 16 failed
+  `self.oracle.v2` runs say "This model is currently experiencing high demand"; the others are timeouts
+  ("Gemini call timed out after 120000ms" / "60000ms"), which record $0 though the provider may bill a call it was
+  still answering. Owner: reading-dev, Sachin decides whether a built board stays locked across days. Done: the
+  intended rule (locked until what?) is written down and a return visit the next day follows it; timed-out calls
+  record what is known.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · Three checks fail on `feat/self-foundation-server` (seen 2026-12-25, none from the cache removal).**
+  (1) `tsc --noEmit`: `src/reading/self/v2api/service.ts(8,53)` imports `SELF_CONFIRM_CLAIM_RE`, which
+  `src/profile/facts.ts` does not export (uncommitted edit of another session). (2)
+  `tests/unit/reading/registrationFullPull.test.ts` "next login: nothing fetched when all is stored": the pull plan
+  lacks `annual.tithi_pravesha_yogas`; cause not traced, `src/reading/chartData/catalog.ts` has uncommitted edits. (3)
+  `tests/unit/reading/promptCache.test.ts` "is off by default" fails when the local `.env` sets
+  `READING_EXPLICIT_CACHE` (`tests/setup.ts` loads `.env`); it passes with the flag cleared. Owner: reading-dev. Done:
+  typecheck clean, both tests pass on a machine with a full `.env`.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P1 · open · Cache storage cost is recorded nowhere, so no page can trace it.** `agent_runs`, `reading_traces`,
+  `reading_agent_spans` and `reading_runs` hold per-call token cost only. Recorded December spend is $0.29 in
+  `agent_runs` plus $0.09 in `reading_traces`; the bill for 16–25 Dec is about $3.9. The Admin app's Engine → Cache
+  page reads `llm_cache_entries` only (`aiadastra_admin/api/src/admin/engine.ts:231`); the DynamoDB pointers of the
+  old cache appear on no page. Owner: reading-dev + admin. Done: each cache (both kinds) has a row with its token
+  size, created and expiry time and an estimated storage cost, and the Admin app shows it per user and kundli.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · `llm_cache_entries` deletes are not trustworthy.** 199 of 323 rows have `deleted_at` null (they
+  expire at the provider after 30 minutes, the row is never closed); six rows of 2026-12-16 23:42 UTC have
+  `deleted_at` set and `delete_error = 'HTTP 403'`; one of 2026-12-19 08:50 UTC has
+  `delete_error = 'The operation was aborted due to timeout'`. Owner: reading-dev. Done: a failed delete leaves
+  `deleted_at` null, the sweeper closes expired rows, and the 403 cause is known.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · Failed model runs record zero tokens.** 16 `self.oracle.v2` / `self.personalizer` rows with status
+  `failed` on 16–19 Dec (kundlis `201d5c53`, `400bd04f`) carry 0 tokens and $0; a failed or timed-out call can still
+  be billed. Owner: reading-dev. Done: a failed run records the tokens the provider reported, or null when unknown.
+  _Origin: Filed 2026-12-25 by the December spend trace._
 - **P1 · The Oracle essay is produced and never shown (until this branch).** `reading.oracle.text` (11,516 chars,
   35 s, $0.05 per build) was not rendered by the web; only PANEL_SYNTHESIS lines reached the page, and the
   `panelPlans` parsed 0 plans on the 7:36 am build (the prompt's PANEL_PLAN format was not followed by the model).
@@ -4543,3 +4603,85 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
   coordinates; snap to the nearest stored city within a set distance, e.g. 50 km, instead of the timezone); the
   instant-only sky stays shared worldwide by instant (`transit_instants`, `transit_range_skies`); the person's houses
   stay the engine's per-kundli overlay (`kundli_transit_overlays`).
+
+## Filed 2026-12-25 (cache cost and release work)
+
+- **P1 · open · Opening Love or Work for the first time re-runs the whole You reading, and those builds failed.**
+  Corrected 2026-12-25: this was filed as "rebuilds on every return visit on a new day". The two rebuilds match the
+  first opening of Love (`board_layout` love created 12-18 07:04:26) and Work (12-19 09:52:08) to the second. The first
+  open queues the board's unread cards through the Self build, which re-made the You Oracle for the new day, failed, and
+  never reached the cards: no Love or Work card was read for this person. Original evidence: Kundli
+  `201d5c53`: built 2026-12-16, rebuilt 12-18 07:04 UTC (`area_builds` `self.v2` failed "oracle failed") and 12-19
+  09:52 UTC (failed "oracle partial"); kundli `400bd04f` first build 12-19 17:36 failed "personalizer failed". Each
+  build is keyed by `as_of` (the day), so a stored board is not reused the next day. 12 of the 16 failed
+  `self.oracle.v2` runs say "This model is currently experiencing high demand"; the others are timeouts
+  ("Gemini call timed out after 120000ms" / "60000ms"), which record $0 though the provider may bill a call it was
+  still answering. Owner: reading-dev, Sachin decides whether a built board stays locked across days. Done: the
+  intended rule (locked until what?) is written down and a return visit the next day follows it; timed-out calls
+  record what is known.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · The prewarm before a chat question saved nothing, and the question's agent spans are recorded
+  twice.** 19 Dec, account `8a085ebd`: the prewarm run `a65aa42b` ran `specialist:promise` ($0.0063) while the person
+  was typing; the question run `10de2c0f` then ran `promise` again with `cached_tokens` 0 on every call (196K prompt
+  tokens). Also `reading_agent_spans` holds each model call of that run twice (`promise` and `specialist:promise`,
+  same tokens and cost; `synthesize` twice), so a sum over spans is double the trace's `est_cost_usd` ($0.088337).
+  Owner: reading-dev. Done: a prewarmed question shows cached tokens (or the prewarm is removed), and one model call
+  is one span.
+  _Origin: Filed 2026-12-25 while costing one chat question._
+- **P2 · open · 15 unit tests fail on the live release code (`3bebf97`), in 11 files.** Seen 2026-12-25 with fake model
+  keys and `READING_EXPLICIT_CACHE=0`; each file also fails when run alone: `astroKundliExportSpacing` (4), `env`
+  (`isAstroKundliConfigured`), `reading/backgroundChartPull`, `reading/run` (thinking config), `reading/chartData`
+  (migrations seed), `reading/digestPack`, `reading/digest/event`, `reading/pipeline/retry`, `reading/prep/gate`,
+  `reading/self/v2/subTechniques`, `techniques/piecesDoc` (2). Some may come from the local `.env`; cause not traced.
+  Owner: reading-dev. Done: `npx vitest run tests/unit` is green on the release branch.
+  _Origin: Filed 2026-12-25 while checking the two-commit cache release._
+- **P2 · open · A cache made when the question box opens can sit unused for 30 minutes.** `src/reading/clarify/prewarm.ts`
+  creates the person's Gemini cache before they ask; if they ask nothing, nothing releases it (release-on-completion,
+  `beginCacheWork` in `cacheSweep.ts`, runs only when a question or a board build ends) and the live account has no
+  scheduled cache sweep (EventBridge holds only `kundli-digest-sweep` and `kundli-sync-sweep`, both disabled, seen
+  2026-12-25). The 45-minute in-process recycle timer does not fire on a frozen Lambda. Owner: reading-dev, Sachin
+  decides between no prewarm, a shorter prewarm TTL, or a scheduled sweep. Done: an abandoned prewarm cache is gone
+  within minutes.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · Three more tests fail on the branch (seen 2026-12-25, not from the cache work).**
+  `tests/unit/reading/self/v2api/routes.test.ts` and `tests/unit/reading/self/v3/routes.test.ts` confirm routes answer
+  500 (same missing `SELF_CONFIRM_CLAIM_RE` export as the typecheck error);
+  `tests/unit/reading/run.test.ts` "sends the thinking config" gets `thinkingLevel: 'medium'` where it expects
+  `thinkingBudget: 2048` (cause not traced). Owner: reading-dev. Done: all three pass.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P3 · open · One sign-in check failed on a database read on live.** API log 2026-12-26 05:54:37 UTC, before the
+  cache release: `request auth: auth row read failed, failing closed` (`PrismaClientUnknownRequestError`). Seen once in
+  a 15-minute window, about a minute after the one-transaction question-limit write
+  (`docs/change-log/25-question-limit-5-nov-dec-accounts-2026-12-25.md`); a link is not established. Owner:
+  server-dev. Done: cause known, or not seen again in a week of logs.
+  _Origin: Filed 2026-12-25 while verifying the cache release._
+- **P2 · open · Dashboard refresh is switched off on the website until the cache cost work is done (target
+  2027-01-03).** `docs/change-log/26-dashboard-refresh-buttons-disabled-2026-12-25.md`. Button only: the server still
+  accepts a refresh and can still rebuild on its own. Owner: Sachin decides when. Done: the `VITE_REFRESH_PAUSED` line
+  is removed from the web `.env.staging`, or the switch is kept on `develop` too.
+  _Origin: Filed 2026-12-25._
+- **P3 · open · `BoardV3.gate.test.tsx` "reads the board every 5 s while locked, stops once open, and starts nothing"
+  fails on the live web code (`d9c9fab`).** Cause not traced. Owner: web-dev. Done: the test passes.
+  _Origin: Filed 2026-12-25 while testing the refresh switch._
+- **P2 · open · General Reading pops up after sign-in until a dashboard reading costs under $0.30** (change 30: they land on You underneath; opening it costs nothing). Sachin,
+  2026-12-25; `docs/change-log/27-land-on-general-reading-and-tagline-2026-12-25.md`. Conditions: the caching cost
+  increase handled, the dashboard reading method revised, under $0.30 a reading, refactoring finished. Owner: Sachin
+  decides when. Done: Sachin says to stop the pop-up.
+  _Origin: Filed 2026-12-25._
+- **P2 · open · With five cards required, the first You dashboard costs more than $0.30 from January.** Estimate from
+  measured costs: the first reading once about $0.10 ($0.18 from 1 January), plus five card readings about $0.08 ($0.16).
+  Not yet measured on the current code. Owner: Sachin decides (cheaper model for cards, or fewer cards read first).
+  Done: a real first dashboard is measured and is under $0.30.
+  _Origin: Filed 2026-12-25 with change log 28._
+- **P2 · open · Several digest builds run at once for one new account.** Kundli `8dd909f9` had three overlapping
+  (`digest_built` 06:57:38, 06:58:17, 06:58:47 UTC). No model cost, but wasted work and repeated invalidation. Owner:
+  reading-dev. Done: one digest build at a time per kundli, without losing rows that arrive while it runs.
+  _Origin: Filed 2026-12-25 while fixing the double build._
+- **P2 · open · The You reading repeats itself, states unknowns as fact, and served a broken sentence.** First reading
+  for kundli `8dd909f9` (26 Dec UTC; `technique_outputs` `self.v2.personalizer`), checks passed with no issues: headline
+  "A draining friction between daily friction and rest eases on 13 Jan 2027"; hero "A sharper peak of friction and
+  dispute breaks sooner"; 13 Jan 2027 repeated across most cards; "your field", "contract talks", "competitors" and past
+  events stated as fact for a person who skipped the wizard (the product rule is to confirm before predicting); body
+  card names joint stiffness and dryness. Owner: reading-dev (prompt, not word filters). Done: a fresh first reading
+  reads without these.
+  _Origin: Filed 2026-12-25 while reviewing a real first reading._

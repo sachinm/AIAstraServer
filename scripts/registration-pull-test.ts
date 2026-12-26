@@ -8,27 +8,23 @@
  *   npx tsx scripts/registration-pull-test.ts verify <kundliId>   read-only: stored rows, payload spot checks, manifest
  *   npx tsx scripts/registration-pull-test.ts inspect <idPrefix>  read-only: one existing chart's status and open rows
  *
- * Why in this process and not the deployed `kundli-sync` event: on completion of a new kundli `processOneKundliRow` calls
- * `ensureGeminiCacheForUser`, and staging has CHAT_LLM_PROVIDER=gemini, GEMINI_CACHE_ENABLED=1 and a cache table, so the
- * deployed run would POST a Gemini `cachedContents` (a paid call). Here the Gemini cache and the explicit prompt cache are
- * forced off and the Gemini key is blanked before any module loads; the script refuses to run if either cache still reads
- * as enabled. Engine (calculation Lambda) calls are made with the caller's AWS credentials.
+ * Why in this process and not the deployed `kundli-sync` event: a completed kundli starts
+ * preparation work that may create a Gemini `cachedContents` (a paid call). Here the explicit prompt cache is forced off
+ * and the Gemini key is blanked before any module loads; the script refuses to run if the cache still reads as enabled. Engine (calculation Lambda) calls are made with the caller's AWS credentials.
  *
  * Never prints a URL, a token or an env value. The fake user's birth data is fake (all staging rows are QA data).
  */
 import { config } from 'dotenv';
 import { randomBytes } from 'node:crypto';
 config();
-process.env.GEMINI_CACHE_ENABLED = '0';
 process.env.READING_EXPLICIT_CACHE = '0';
 process.env.GEMINI_API_KEY = '';
 process.env.KUNDLI_QUEUE_MAX_FETCHES_PER_USER = '4'; // as on the deployed function
 delete process.env.AWS_LAMBDA_FUNCTION_NAME;
 
 const { prisma } = await import('../src/lib/prisma.js');
-const { isGeminiCacheEnabled } = await import('../src/services/geminiCacheService.js');
 const { explicitCacheEnabled } = await import('../src/reading/llm/promptCache.js');
-if (isGeminiCacheEnabled() || explicitCacheEnabled()) {
+if (explicitCacheEnabled()) {
   console.error('refusing: a model cache still reads as enabled');
   process.exit(2);
 }

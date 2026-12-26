@@ -1,7 +1,7 @@
 # Gemini caches: when they are made, how they are tracked, and when they die
 
-Rule set by Sachin on 2026-11-22. This file is the reference for every agent and every change that touches a Gemini
-cache. `AGENTS.md` ("Gemini caches live for one request, 45 minutes at most") and `CLAUDE.md` point here.
+Rule set by Sachin on 2026-11-22; the limit lowered from 45 to 30 minutes, never renewed, on 2026-12-25. The login-time chat cache (7 days) was removed the same day. This file is the reference for every agent and every change that touches a Gemini
+cache. `AGENTS.md` ("Gemini caches live for one request, 30 minutes at most") and `CLAUDE.md` point here.
 
 ## The rule
 
@@ -13,14 +13,14 @@ cache. `AGENTS.md` ("Gemini caches live for one request, 45 minutes at most") an
    **Never** at sign-up, login, profile save or chart completion. A person who has not asked for anything has no cache.
 2. **Every cache goes into the queue the moment it is made.** Its id is written to `llm_cache_entries` (the cache
    ledger) with: name, provider, model, user, kundli, the request it belongs to, its purpose, `created_at` and
-   **`expire_by = created_at + 45 minutes`**. A cache that is not in the ledger is a defect.
+   **`expire_by = created_at + 30 minutes`**. A cache that is not in the ledger is a defect.
 3. **It is deleted as soon as its request is done.** A request is one preparation run, one dashboard's card reading
    (when the Oracle and the Personalizer have written every card), or one chat answer. All of a request's caches are
    deleted together, in one step, when it completes or fails.
-4. **45 minutes is the hard limit, no matter what.**
-   - The cache is created at Gemini with a lifetime of at most 45 minutes, so Gemini itself ends it even if every
+4. **30 minutes is the hard limit, no matter what.**
+   - The cache is created at Gemini with a lifetime of at most 30 minutes, so Gemini itself ends it even if every
      process of ours fails.
-   - No extension past `created_at + 45 min`: a sliding refresh may not push it beyond that.
+   - No renewal and no extension past `created_at + 30 min`: and a cache is never renewed: when it lapses, the next use makes a new one.
    - An expiry sweep runs every 5 minutes and deletes every cache whose `expire_by` has passed. A failed delete stays
      in the queue and is retried at the next sweep.
 5. **Every step is logged:** create, hit, miss, delete, failed delete, expired by the sweep. Each model call records its
@@ -32,7 +32,7 @@ cache. `AGENTS.md` ("Gemini caches live for one request, 45 minutes at most") an
 
 Cache storage is billed by the hour. A 7-day cache made at sign-up is paid for every hour whether or not the person
 ever reads anything, and the caches that are useful (the chart prefix the sub-agents share) are needed for minutes, not
-days. Deleting at the end of the request, with a 45-minute ceiling, keeps the cost tied to work actually done.
+days. Deleting at the end of the request, with a 30-minute ceiling, keeps the cost tied to work actually done.
 
 ## How it works in the code
 
@@ -41,9 +41,8 @@ days. Deleting at the end of the request, with a 45-minute ceiling, keeps the co
 | Reading caches (sub-agents, Oracle, Personalizer) | `src/reading/llm/promptCache.ts` | creates a cache for a prefix read more than once, records it in `llm_cache_entries` |
 | The request's lease | `src/reading/llm/cacheLease.ts` | `withCacheLease(...)` records every cache a request used and deletes them all when the request ends |
 | The expiry queue and sweep | `src/reading/llm/cacheSweep.ts` (`llm-cache-sweep` event, `runScheduledSweep`) | deletes every cache past `expire_by`; retries failed deletes |
-| Chat caches | `src/services/geminiCacheService.ts` (`ensureGeminiCacheForUser`) | made when a chat question is asked; must use the same ledger and the same 45-minute limit |
 | Call ledger | `model_calls` (`docs/admin/14`) | the cache status of every model call |
-| Settings | `READING_EXPLICIT_CACHE` (on), `READING_EXPLICIT_CACHE_TTL_SECONDS` (at most 2700), `READING_CACHE_RECYCLE_MINUTES` (45), `GEMINI_CACHE_TTL_SECONDS` (at most 2700) | |
+| Settings | `READING_EXPLICIT_CACHE` (on), `READING_EXPLICIT_CACHE_TTL_SECONDS` (at most 1800), `READING_CACHE_RECYCLE_MINUTES` (45, the idle clean-up timer; it cannot lengthen a cache), `GEMINI_CACHE_TTL_SECONDS` (at most 1800) | |
 
 ## State on 2026-11-22 and what changes
 

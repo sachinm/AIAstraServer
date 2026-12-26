@@ -89,9 +89,6 @@ vi.mock('../../../src/services/kundliQueueService.js', () => ({
   enqueueKundliSync: async () => undefined,
   processKundliSyncQueue: async () => undefined,
 }));
-vi.mock('../../../src/services/geminiCacheService.js', () => ({
-  ensureGeminiCacheForUser: async () => undefined,
-}));
 
 import { schema } from '../../../src/graphql/schema.js';
 import { buildContext } from '../../../src/graphql/context.js';

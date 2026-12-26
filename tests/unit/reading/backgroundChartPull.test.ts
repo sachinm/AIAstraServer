@@ -18,7 +18,6 @@ vi.mock('@aws-sdk/client-lambda', () => ({
     }
   },
 }));
-vi.mock('../../../src/services/geminiCacheService.js', () => ({ ensureGeminiCacheForUser: vi.fn(async () => undefined) }));
 const facts = vi.hoisted(() => ({ buildFactsForKundli: vi.fn(async (_prisma: unknown, kundliId: string): Promise<Record<string, unknown>> => ({ status: 'ready', kundliId })) }));
 vi.mock('../../../src/reading/data/factsBuilder.js', () => ({ scheduleFactsBuild: vi.fn(), buildFactsForKundli: facts.buildFactsForKundli }));
 const digest = vi.hoisted(() => ({ queueDigestBuild: vi.fn(async () => 'skipped' as const) }));
@@ -43,7 +42,6 @@ import {
   scheduleKundliSync,
   sweepWantList,
 } from '../../../src/services/kundliSyncWorker.js';
-import { ensureGeminiCacheForUser } from '../../../src/services/geminiCacheService.js';
 import { isSyncRetrying } from '../../../src/reading/pipeline/types.js';
 import { BUILTIN_CHART_TYPES, type ChartTypeRow } from '../../../src/reading/chartData/catalog.js';
 import { registrationPlan } from '../../../src/reading/chartData/registration.js';
@@ -64,7 +62,6 @@ beforeEach(() => {
   lambda.inputs.length = 0;
   queue.processKundliSyncQueue.mockClear();
   facts.buildFactsForKundli.mockClear();
-  vi.mocked(ensureGeminiCacheForUser).mockClear();
   digest.queueDigestBuild.mockClear();
   clearChartDataCaches();
 });
@@ -372,15 +369,12 @@ describe('runKundliSync', () => {
     expect(calls).toHaveLength(12);
     expect(kundli.queue_status).toBe('completed'); // chat opened after the gate
     expect(kundli.queue_started_at).toBeNull(); // lease released for the re-invoked run
-    // no Gemini cache at chart completion (docs/gemini-cache/README.md)
-    expect(ensureGeminiCacheForUser).not.toHaveBeenCalled();
 
     const second = await runKundliSync({ prisma, queue: { chart: { repo, fetcher } }, maxMs: 11_500, invoke }, 'k1');
     expect(second).toMatchObject({ status: 'ran', gateComplete: true, more: false });
     expect(calls).toHaveLength(14);
     expect(new Set(calls).size).toBe(14); // nothing fetched twice: the gate and the first two rest items were read
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(ensureGeminiCacheForUser).not.toHaveBeenCalled();
   });
 
   it('a thrown rest pull is not "nothing left": recorded, still pulling, re-invoked with attempt 1, no digest', async () => {
