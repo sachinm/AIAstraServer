@@ -17,7 +17,7 @@ const fixture = JSON.parse(
 
 const nov09 = fixture.days.find((d) => d.date === '2026-11-09')!;
 const nov09Built = buildDay(nov09, undefined, 12 * 60);
-const abhijitTiming = nov09Built.timings.find((t) => t.key === 'abhijit')!;
+const abhijitTiming = nov09Built.begin.find((b) => b.kind === 'abhijit')!;
 const rahuTiming = nov09Built.timings.find((t) => t.key === 'rahu_kaal')!;
 const abhijitFrom = clock12(abhijitTiming.from);
 const abhijitTo = clock12(abhijitTiming.to);
@@ -137,6 +137,7 @@ describe('Happy Hours end-to-end first-run user journey (offline, zero paid AI)'
     delete process.env.GEMINI_API_KEY;
     process.env.HAPPY_HOURS_AI = '1';
     process.env.PLANS_ENABLED = '1';
+    process.env.PLAN_FREE_QUESTIONS = '5';
     callSpy.mockClear();
   });
 
@@ -172,8 +173,9 @@ describe('Happy Hours end-to-end first-run user journey (offline, zero paid AI)'
     expect(aaj.status).toBe(200);
     expect(aaj.json.day.date).toBe('2026-11-09');
     expect(aaj.json.day.limbs.length).toBeGreaterThanOrEqual(4);
-    expect(aaj.json.day.choghadiya.length).toBeGreaterThan(0);
+    expect(Array.isArray(aaj.json.day.choghadiya)).toBe(true);
     expect(aaj.json.day.horas.length).toBeGreaterThan(0);
+    expect(aaj.json.day.muhurtas.length).toBeGreaterThan(0);
     expect(aaj.json.forYourDay.askFocus).toBe(true);
     expect(aaj.json.pendingFollowUp).toBeNull();
 

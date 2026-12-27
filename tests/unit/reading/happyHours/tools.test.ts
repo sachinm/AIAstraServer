@@ -95,7 +95,14 @@ describe('Happy Hours deterministic tools (tools.ts)', () => {
     expect(res.activeRestraints.some((r) => r.order === 5 && r.kind === 'chandrashtama')).toBe(true);
     expect(res.dayLongRestraints.some((r) => r.order === 5 && r.kind === 'chandrashtama')).toBe(true);
     expect(res.say).toMatch(/Chandrashtama/i);
-    expect(res.rememberOffer).toBeNull();
+    // When a future clear day is supplied, rememberOffer points to that next clear day (never Dec 28)
+    expect(res.rememberOffer?.date).toBe('2026-12-29');
+    // Without a clear future day, rememberOffer stays null
+    const noNext = checkTimeTool(dec28Synthetic, chandraPersonal, 'work.sign_contract', '2026-12-28', 8 * 60, {
+      nowDate: '2026-12-28',
+      nowMin: 7 * 60,
+    });
+    expect(noNext.rememberOffer).toBeNull();
     expect(res.allowedDates).toContain('2026-12-28');
     expect(res.allowedClocks.length).toBeGreaterThan(0);
   });

@@ -10,7 +10,7 @@ const fixture = JSON.parse(
   fs.readFileSync(path.resolve('evals/fixtures/day-tables/sanjose/2026-11.json'), 'utf8'),
 ) as { days: DayRow[] };
 
-const nov09 = fixture.days.find((d) => d.date === '2026-11-09')!; // Rahu Kaal 08:01..09:18 (481..558), Abhijit 11:30..12:11 (690..731)
+const nov09 = fixture.days.find((d) => d.date === '2026-11-09')!; // Rahu Kaal 08:01..09:18 (481..558), Yamaganda 10:34..11:51 (634..711), clear Abhijit 11:52..12:11 (712..731)
 const nov03 = fixture.days.find((d) => d.date === '2026-11-03')!; // Vishti Bhadra day
 
 function baseCtx(overrides?: {
@@ -22,7 +22,7 @@ function baseCtx(overrides?: {
     {
       tool: 'get_day',
       args: { date: '2026-11-09' },
-      allowedClocks: overrides?.allowedClocks ?? ['11:30 am', '12:12 pm', '8:02 am', '9:18 am'],
+      allowedClocks: overrides?.allowedClocks ?? ['11:52 am', '12:11 pm', '11:30 am', '12:12 pm', '8:02 am', '9:18 am'],
       allowedDates: overrides?.allowedDates ?? ['2026-11-09'],
       result: {},
     },
@@ -38,7 +38,7 @@ describe('Hard Temporal & Restraint Verifier (verifier.ts)', () => {
   it('accepts a valid reply citing verbatim tool clocks, dates, and clear windows', () => {
     const raw: CopilotRawResponse = {
       mode: 'answer',
-      say: 'On 2026-11-09, Abhijit Muhurta runs 11:30 am to 12:12 pm, clear of Rahu Kaal (8:02 am to 9:18 am).',
+      say: 'On 2026-11-09, Abhijit Muhurta runs 11:52 am to 12:11 pm, clear of Rahu Kaal (8:02 am to 9:18 am).',
       card: {
         kind: 'timing',
         title: 'Best window to begin',
@@ -46,9 +46,9 @@ describe('Hard Temporal & Restraint Verifier (verifier.ts)', () => {
           {
             label: 'Abhijit Muhurta',
             date: '2026-11-09',
-            from: 691,
+            from: 712,
             to: 731,
-            timeText: '11:30 am to 12:12 pm',
+            timeText: '11:52 am to 12:11 pm',
             shubh: true,
           },
         ],
@@ -64,7 +64,7 @@ describe('Hard Temporal & Restraint Verifier (verifier.ts)', () => {
         act: 'work.sign_contract',
         actLabel: 'Sign a contract',
         date: '2026-11-09',
-        from: 691,
+        from: 712,
         to: 731,
         windowName: 'Abhijit Muhurta',
       },
@@ -72,7 +72,7 @@ describe('Hard Temporal & Restraint Verifier (verifier.ts)', () => {
     const res = verifyCopilotReply(raw, baseCtx());
     expect(res.ok).toBe(true);
     expect(res.violations).toEqual([]);
-    expect(res.sanitized?.say).toContain('11:30 am');
+    expect(res.sanitized?.say).toContain('11:52 am');
     expect(res.sanitized?.rememberOffer?.date).toBe('2026-11-09');
   });
 

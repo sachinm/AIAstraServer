@@ -49,6 +49,7 @@ export interface CopilotDeps {
   call?: (o: GeminiCallOptions) => Promise<GeminiResult>;
   capUsd?: number;
   informUsed?: Parameters<typeof informIndividualCacheUsed>[1];
+  now?: () => Date;
 }
 
 export interface CopilotOpts {
@@ -220,7 +221,7 @@ function parseCopilotJson(text: string): CopilotRawResponse | null {
 export async function answerWithCopilot(deps: CopilotDeps, opts: CopilotOpts): Promise<CopilotOutcome> {
   const nowDate = opts.nowDate ?? opts.pack.today;
   const nowMin = opts.nowMin ?? 720;
-  const gate = hasQuotaDelegates(deps.prisma) ? questionGate(deps.prisma) : null;
+  const gate = hasQuotaDelegates(deps.prisma) ? questionGate(deps.prisma, deps.now ? { now: deps.now } : undefined) : null;
   const status = gate ? await gate.getStatus(opts.userId).catch(() => null) : null;
 
   if (status && status.remaining !== null) {

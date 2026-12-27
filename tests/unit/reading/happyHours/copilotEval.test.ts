@@ -188,6 +188,7 @@ describe('60-question Happy Hours Copilot evaluation (offline)', () => {
   beforeEach(async () => {
     process.env = { ...origEnv };
     delete process.env.GEMINI_API_KEY;
+    process.env.PLAN_FREE_QUESTIONS = '5';
     db = fakeLuckyPrisma();
     db.auths.set('u_eval', { id: 'u_eval', role: 'user', birth_time_certainty: 'exact' });
     await setPlace({ prisma: db.prisma }, 'u_eval', 'sanjose');
@@ -329,8 +330,8 @@ describe('60-question Happy Hours Copilot evaluation (offline)', () => {
     expect(callSpy).toHaveBeenCalledTimes(0);
     expect(db.billingAccounts.get('u_eval')!.questions_used_this_month).toBe(0);
 
-    // Case 2: Hallucinated clock rejected by verifier -> Tier 1 fallback + quota released
-    callSpy.mockResolvedValueOnce({
+    // Case 2: Hallucinated clock rejected by verifier (both initial call and single retry) -> Tier 1 fallback + quota released
+    const badHallucination = {
       text: JSON.stringify({
         mode: 'answer',
         say: 'Begin at 2:17 am for guaranteed success.',
@@ -339,7 +340,8 @@ describe('60-question Happy Hours Copilot evaluation (offline)', () => {
       finishReason: 'STOP',
       ttftMs: 40,
       stoppedForLoop: false,
-    });
+    };
+    callSpy.mockResolvedValueOnce(badHallucination).mockResolvedValueOnce(badHallucination);
     const hallucinated = await askPanchang(
       deps,
       'u_eval',

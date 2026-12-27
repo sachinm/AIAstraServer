@@ -266,6 +266,7 @@ export async function askPanchang(
         prisma: deps.prisma,
         ...(opts?.call ? { call: opts.call } : {}),
         ...(opts?.capUsd !== undefined ? { capUsd: opts.capUsd } : {}),
+        ...(deps.now ? { now: deps.now } : {}),
       },
       {
         userId,

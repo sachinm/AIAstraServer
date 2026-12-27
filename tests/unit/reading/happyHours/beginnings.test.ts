@@ -16,7 +16,7 @@ import { fakeLuckyPrisma } from '../../../helpers/fakeLuckyPrisma.js';
 const fixture = JSON.parse(
   fs.readFileSync(path.resolve('evals/fixtures/day-tables/sanjose/2026-11.json'), 'utf8'),
 ) as { days: DayRow[] };
-const nov09 = fixture.days.find((d) => d.date === '2026-11-09')!; // Monday: Rahu Kaal 08:01..09:18 (481..558), Abhijit 11:30..12:11 (690..731)
+const nov09 = fixture.days.find((d) => d.date === '2026-11-09')!; // Monday: Rahu Kaal 08:01..09:18 (481..558), Yamaganda 10:34..11:51 (634..711), clear Abhijit 11:52..12:11 (712..731)
 
 describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
   let db: ReturnType<typeof fakeLuckyPrisma>;
@@ -44,7 +44,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
         act: 'work.sign_contract',
         actLabel: 'Sign a contract',
         date: '2026-11-09',
-        fromMin: 691,
+        fromMin: 712,
         toMin: 731,
         windowName: 'Abhijit Muhurta',
       },
@@ -60,7 +60,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
       attributes: expect.objectContaining({
         act: 'work.sign_contract',
         actLabel: 'Sign a contract',
-        fromMin: 691,
+        fromMin: 712,
         toMin: 731,
         windowName: 'Abhijit Muhurta',
         outcome: 'pending',
@@ -96,7 +96,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
         act: 'work.sign_contract',
         actLabel: 'Sign a contract',
         date: '2026-11-09',
-        fromMin: 691,
+        fromMin: 712,
         toMin: 731,
         windowName: 'Abhijit Muhurta',
       },
@@ -114,7 +114,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
         act: 'work.start_project',
         actLabel: 'Start a project',
         date: '2026-11-09',
-        fromMin: 691,
+        fromMin: 712,
         toMin: 731,
         windowName: 'Abhijit Muhurta',
       },
@@ -135,7 +135,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
       actLabel: 'Start a project',
       date: '2026-11-09',
       windowName: 'Abhijit Muhurta',
-      from: 691,
+      from: 712,
       to: 731,
     });
     expect(pending!.prompt.length).toBeGreaterThan(10);
@@ -149,7 +149,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
         act: 'work.sign_contract',
         actLabel: 'Sign a contract',
         date: '2026-11-09',
-        fromMin: 691,
+        fromMin: 712,
         toMin: 731,
         windowName: 'Abhijit Muhurta',
       },
@@ -259,7 +259,7 @@ describe('Happy Hours beginnings & follow-up (WP1.4)', () => {
         act: 'work.sign_contract',
         actLabel: 'Sign a contract',
         date: '2026-11-09',
-        from: 691,
+        from: 712,
         to: 731,
         windowName: 'Abhijit Muhurta',
       });
