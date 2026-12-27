@@ -13,6 +13,7 @@ import { hashText, type EvidencePack } from '../packs/selector.js';
 import { PROMPTS, PROMPT_VERSION } from '../prompts/generated.js';
 import type { Intent, Usage } from '../types.js';
 import { CostRefusedError, type CostGuard } from './costGuard.js';
+import { formatClarifiedContext } from '../clarify/contextFormat.js';
 import { READERS, readerTimeoutMs, type ReaderDef, type ReaderId, type SliceContext } from './readers.js';
 import { approxTokens, renderCore } from './slices.js';
 import { CORE_TYPES } from './chartBundle.js';
@@ -160,16 +161,19 @@ export function buildReaderRequest(a: {
   const person = a.slice.person ? `Person named: ${a.slice.person.person}, read through house ${a.slice.person.houses.join(' or ')} of the owner's chart.` : '';
   const frameLine = `Subject: ${frame?.label ?? a.subject}. Frame houses: ${a.slice.houses.join(', ')}. Frame lords: ${a.keyFrame?.lords.join(', ') || 'read them from benefic_malefic.house_lords'}. Karakas: ${frame?.karakas.join(', ') ?? ''}. Chara karakas: ${frame?.charaKarakas.join(', ') ?? ''}. Arudhas: ${frame?.arudhas.join(', ') ?? ''}. ${person}`.trim();
   const clarified = a.intent.clarified;
+  const clarifiedText = !def.natal ? formatClarifiedContext(a.intent, a.question) : null;
+  const primaryQuestion = clarified?.originalQuestion?.trim() || a.question;
   const known = factsLine(a.facts);
   const tailParts = [
     PROMPTS[def.promptKey] ?? '',
     frameLine,
     ...(def.natal ? [] : [`TODAY: ${a.asOf}`, `HORIZON: ${a.slice.from} to ${a.slice.to}`]),
-    ...(def.natal ? [] : clarified?.realWant ? [`WHAT THEY REALLY WANT TO KNOW: ${clarified.realWant.line}`] : []),
+    ...(def.natal ? [] : clarified?.realWant ? [`LIKELY UNDERLYING CONCERN (ADVISORY ONLY): ${clarified.realWant.line}`] : []),
+    ...(clarifiedText ? [clarifiedText] : []),
     ...(a.focus ? [`FOCUS ONLY ON THIS PART, WHICH THE ANSWER MISSED: ${a.focus}`] : []),
     ...(a.findingsText ? [a.findingsText] : []),
     ...(known ? [known] : []),
-    ...(def.natal ? [] : [`QUESTION: ${a.question}`]),
+    ...(def.natal ? [] : [`QUESTION: ${primaryQuestion}`]),
   ];
   const promptSent = tailParts.join('\n');
   const dataHash = hashText(`${core.text}\n${tablesText}`);

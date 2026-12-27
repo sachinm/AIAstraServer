@@ -76,8 +76,8 @@ export const AGENTS: AgentDef[] = [
     kind: 'llm',
     module: 'reading',
     subModule: 'clarify',
-    description: 'Phrases and resolves the clarifying question on Gemini Flash-Lite or Bedrock (clarify/planner.ts)',
-    provider: 'bedrock',
+    description: 'Non-blocking single-turn Clarify triage and optional phrasing on Gemini Flash-Lite or Bedrock Gemma (clarify/planner.ts)',
+    provider: 'gemini',
     currentModel: () => {
       const cfg = clarifyModelConfig();
       return cfg.provider === 'gemini' ? cfg.model : `bedrock:${cfg.model}`;

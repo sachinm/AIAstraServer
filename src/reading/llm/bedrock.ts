@@ -17,7 +17,7 @@ import { traceModelCall } from '../metrics/trace.js';
 import type { Usage } from '../types.js';
 
 export const DEFAULT_CLARIFY_MODEL = 'openai.gpt-oss-120b-1:0';
-export const DEFAULT_CLARIFY_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+export const DEFAULT_CLARIFY_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
 /** Only gpt-oss models accept `reasoning_effort`; other providers reject unknown fields. */
 export const supportsReasoningEffort = (model: string): boolean => /(^|.)openai.gpt-oss/.test(model);

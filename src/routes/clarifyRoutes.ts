@@ -14,10 +14,10 @@
  */
 import type express from 'express';
 import type { PrismaClient } from '@prisma/client';
-import { getChatLlmProvider } from '../config/env.js';
+import { getChatLlmProvider, isClarifyPrewarmLlmEnabled } from '../config/env.js';
 import { isReadingEngineEnabled, readingFlow } from '../reading/config.js';
 import { prewarmOracleReaders } from '../reading/oracle/prewarmReaders.js';
-import { answerClarify, beginClarify, confirmAndBuildIntent } from '../reading/clarify/service.js';
+import { answerClarify, beginClarify, confirmAndBuildIntent, reviewClarify } from '../reading/clarify/service.js';
 import { PrismaClarifyStore, type ClarifyStore } from '../reading/clarify/store.js';
 import { prewarmNatalLayers, prewarmWithCap } from '../reading/clarify/prewarm.js';
 import { chatWithConfiguredProvider } from '../services/chatLlmService.js';
@@ -100,15 +100,71 @@ export async function clarifyOnAsk(deps: ClarifyRouteDeps, userId: string, quest
   sse.write({ type: 'start' });
   sse.write(r.event);
   sse.write({ type: 'done', status: 'clarifying', runId: r.runId, ms: r.ms });
-  // Track B: the natal layers run while the person reads the question (graph flow only, capped, same request)
-  await withRunTrace(deps.prisma, { runId: randomUUID(), userId, kind: 'prewarm', flow: readingFlow(), clarifyRunId: r.runId }, () =>
-    prewarmWithCap(readingFlow() === 'oracle' ? prewarmOracleReaders(deps.prisma, userId, r.state, r.runId) : prewarmNatalLayers(deps.prisma, userId, r.state))
-  );
+  // Track B speculative LLM prewarm is opt-in (CLARIFY_PREWARM_LLM=1) so abandoned clarify turns do not waste model spend
+  if (isClarifyPrewarmLlmEnabled()) {
+    await withRunTrace(deps.prisma, { runId: randomUUID(), userId, kind: 'prewarm', flow: readingFlow(), clarifyRunId: r.runId }, () =>
+      prewarmWithCap(readingFlow() === 'oracle' ? prewarmOracleReaders(deps.prisma, userId, r.state, r.runId) : prewarmNatalLayers(deps.prisma, userId, r.state))
+    );
+  }
   return true;
 }
 
 export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDeps): void {
   const store = (): ClarifyStore => deps.store ?? new PrismaClarifyStore(deps.prisma);
+
+  /**
+   * Non-blocking single-turn Clarify review (docs/reading-engine/98).
+   * Never reserves or deducts a question credit; fails open to `proceed` on any model timeout/error.
+   */
+  app.post('/api/chat/clarify-review', async (req, res) => {
+    const userId = await deps.requireUser(req, res);
+    if (!userId) return;
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    const { question } = req.body as { question?: unknown };
+    if (typeof question !== 'string' || !question.trim()) {
+      return res.status(400).json({ error: 'question is required' });
+    }
+    const pre = await validateAskForUser(deps.prisma, userId);
+    if (!pre.ok) {
+      return res.status(pre.chart ? 409 : 400).json({ error: pre.error, ...(pre.chart ? { code: 'chart_not_ready', chart: pre.chart } : {}) });
+    }
+    const gate = questionGate(deps.prisma);
+    const allowed = await gate.check(userId);
+    if (!allowed.ok) return res.status(402).json(quotaBody(allowed.usage));
+    if (!clarifyAvailable()) {
+      return res.json({ action: 'proceed', runId: '', reason: 'clarify_unavailable', detected: { bucket: 'unknown', timeDirection: 'unspecified', isTechnicalAstrology: false }, ms: 0 });
+    }
+    try {
+      const out = await withRunTrace(
+        deps.prisma,
+        { runId: randomUUID(), userId, kind: 'clarify', flow: 'clarify' },
+        () => reviewClarify(deps.prisma, store(), userId, question.trim(), deps.locationStore ? { locationStore: deps.locationStore } : {}),
+        (r) => ({ status: 'done', clarifyRunId: r.runId || null }),
+      );
+      if (out.action === 'declined') {
+        return res.json({ action: 'declined', category: out.declined.category, reply: out.declined.reply, ms: out.ms });
+      }
+      if (out.action === 'safety_gate') {
+        return res.json({ action: 'safety_gate', runId: out.runId, criterion: out.criterion, question: out.question, chips: out.chips, ms: out.ms });
+      }
+      if (out.action === 'suggest') {
+        return res.json({
+          action: 'suggest',
+          runId: out.runId,
+          reason: out.reason,
+          suggestion: out.suggestion,
+          chips: out.chips,
+          detected: out.detected,
+          ms: out.ms,
+        });
+      }
+      return res.json({ action: 'proceed', runId: out.runId, reason: out.reason, detected: out.detected, ms: out.ms });
+    } catch (e) {
+      logChatProviderError('clarify-review', e);
+      // Fail open so a clarifier error never blocks a reading
+      return res.json({ action: 'proceed', runId: '', reason: 'review_error_fail_open', detected: { bucket: 'unknown', timeDirection: 'unspecified', isTechnicalAstrology: false }, ms: 0 });
+    }
+  });
 
   app.post('/api/chat/answer', async (req, res) => {
     const userId = await deps.requireUser(req, res);
@@ -150,7 +206,12 @@ export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDe
   app.post('/api/chat/confirm-stream', async (req, res) => {
     const userId = await deps.requireUser(req, res);
     if (!userId) return;
-    const { runId, chatId, edits } = req.body as { runId?: string; chatId?: string | null; edits?: { horizon?: string; bucket?: string } };
+    const { runId, chatId, edits, skip } = req.body as {
+      runId?: string;
+      chatId?: string | null;
+      edits?: { horizon?: string; bucket?: string };
+      skip?: boolean;
+    };
     if (!runId) return res.status(400).json({ error: 'runId is required' });
     // a card's first question (docs/reading-engine/85): the card's answer, under the send's own cardchat key
     const pending = await store().get(userId, runId).catch(() => null);
@@ -169,7 +230,7 @@ export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDe
     const gate = questionGate(deps.prisma);
     const allowed = await gate.check(userId);
     if (!allowed.ok) return res.status(402).json(quotaBody(allowed.usage));
-    const c = await confirmAndBuildIntent(store(), userId, runId, edits ?? {});
+    const c = await confirmAndBuildIntent(store(), userId, runId, { ...(edits ?? {}), ...(skip === true ? { skip: true } : {}) });
     if ('error' in c) return res.status(c.error === 'not_found' ? 404 : 409).json({ error: c.error });
     // where the question is asked (optional browser location, rounded to two decimals); absent -> the birth place
     const questionPlace = parseClientPlace(req.body);
