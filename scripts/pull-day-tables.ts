@@ -2,7 +2,7 @@
  * Pull the SHARED day tables for a place (docs/reading-engine/47): the engine's `muhurta` type, no person in it, one
  * row per date in `day_tables`, read by everyone at that place. Daylight saving is the engine's per date (`tz_name`).
  *
- *   npx tsx scripts/pull-day-tables.ts --place newyork|chicago|denver|sanjose|pune|all --from 2026-11-01 --to 2026-11-30 [--dry-run] [--json-dir evals/fixtures/day-tables]
+ *   npx tsx scripts/pull-day-tables.ts --place newyork|chicago|denver|sanjose|pune|all --from 2026-11-01 --to 2026-11-30 [--dry-run] [--force] [--calc-version 5] [--json-dir evals/fixtures/day-tables]
  *
  * The engine caps `muhurta` at 92 days per call; the job asks one calendar month at a time. --dry-run reads the cache
  * and calls nothing. --json-dir also writes each month's raw answer to <dir>/<place>/<yyyy-mm>.json for review.
@@ -60,7 +60,12 @@ async function catalogVersion(typeId: string): Promise<string | null> {
   return row?.calc_version ?? null;
 }
 
-async function pullPlace(key: string, from: string, to: string, opts: { dryRun: boolean; jsonDir?: string }): Promise<void> {
+async function pullPlace(
+  key: string,
+  from: string,
+  to: string,
+  opts: { dryRun: boolean; force?: boolean; calcVersion?: string; jsonDir?: string },
+): Promise<void> {
   const place = DAY_TABLE_PLACES[key];
   if (!place) throw new Error(`unknown place ${key}; known: ${Object.keys(DAY_TABLE_PLACES).join(', ')}`);
   const { prisma } = await import('../src/lib/prisma.js');
@@ -68,18 +73,27 @@ async function pullPlace(key: string, from: string, to: string, opts: { dryRun: 
   // the standard (January) offset so a place has one key all year.
   const standardTz = standardOffsetHours(place.tzName);
   const pk = dayTablePlaceKey(place);
+  const targetVersion = opts.calcVersion ?? (await catalogVersion('muhurta'));
 
   for (const chunk of monthChunks(from, to)) {
-    const have = await prisma.dayTable.count({
-      where: { place_key: pk, date: { gte: new Date(`${chunk.from}T00:00:00Z`), lte: new Date(`${chunk.to}T00:00:00Z`) } },
-    });
     const want = (new Date(`${chunk.to}T00:00:00Z`).getTime() - new Date(`${chunk.from}T00:00:00Z`).getTime()) / 86_400_000 + 1;
-    if (have >= want) {
-      console.log(`${key} ${chunk.from}..${chunk.to}: cached (${have} rows)`);
+    const have = opts.force
+      ? 0
+      : await prisma.dayTable.count({
+          where: {
+            place_key: pk,
+            date: { gte: new Date(`${chunk.from}T00:00:00Z`), lte: new Date(`${chunk.to}T00:00:00Z`) },
+            ...(targetVersion ? { calc_version: targetVersion } : {}),
+          },
+        });
+    if (!opts.force && have >= want) {
+      console.log(`${key} ${chunk.from}..${chunk.to}: cached (${have} rows, calc_version ${targetVersion ?? 'any'})`);
       continue;
     }
     if (opts.dryRun) {
-      console.log(`${key} ${chunk.from}..${chunk.to}: would call muhurta (${have}/${want} rows cached)`);
+      console.log(
+        `${key} ${chunk.from}..${chunk.to}: would ${opts.force ? 'force-refresh' : 'call'} muhurta (${have}/${want} rows at calc_version ${targetVersion ?? 'any'})`,
+      );
       continue;
     }
     const started = Date.now();
@@ -136,7 +150,12 @@ async function main(): Promise<void> {
   const to = arg('to');
   if (!placeArg || !from || !to) throw new Error('--place, --from and --to are required');
   const keys = placeArg === 'all' ? Object.keys(DAY_TABLE_PLACES) : placeArg.split(',').map((s) => s.trim().toLowerCase());
-  const opts = { dryRun: process.argv.includes('--dry-run'), jsonDir: arg('json-dir') };
+  const opts = {
+    dryRun: process.argv.includes('--dry-run'),
+    force: process.argv.includes('--force'),
+    calcVersion: arg('calc-version'),
+    jsonDir: arg('json-dir'),
+  };
   for (const key of keys) await pullPlace(key, from, to, opts);
   const { prisma } = await import('../src/lib/prisma.js');
   await prisma.$disconnect();

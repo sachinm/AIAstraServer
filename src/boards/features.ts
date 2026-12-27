@@ -50,6 +50,7 @@ export const FEATURE_FLAGS: readonly FeatureDef[] = [
   feature('feature.info', 'Info', 'off'),
   feature('feature.breakdown_face', 'Breakdown face', 'off'),
   feature('feature.research_face', 'Research face', 'off'),
+  feature('feature.happy_hours.ai', 'Happy Hours AI Copilot', 'off', 'board'),
 ];
 
 /** every card of every board, on by default (whether it is offered stays the registry's call) */

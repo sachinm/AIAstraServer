@@ -5,10 +5,11 @@
  * - Compound / multi-act / comparative / multi-day queries route to Tier 2 `copilot.ts` ONLY when `HAPPY_HOURS_AI=1`
  *   (`isHappyHoursAiEnabled()`), else return the Tier 1 deterministic answer.
  */
+import type { PrismaClient } from '@prisma/client';
+import type { FeatureState } from '../../boards/features.js';
 import type { GeminiCallOptions, GeminiResult } from '../llm/gemini.js';
 import type { PlanStatus } from '../../billing/questionGate.js';
-import { isHappyHoursAiEnabled } from '../../config/env.js';
-import { answerWithCopilot } from '../happyHours/copilot.js';
+import { answerWithCopilot, resolveHappyHoursAiAccess } from '../happyHours/copilot.js';
 import { loadOrBuildTimingPack } from '../happyHours/timingPack.js';
 import {
   checkTimeTool,
@@ -152,7 +153,11 @@ export async function askPanchang(
   deps: LuckyDeps,
   userId: string,
   body: { text?: unknown; date?: unknown; context?: unknown; confirmQuota?: unknown },
-  opts?: { call?: (o: GeminiCallOptions) => Promise<GeminiResult>; capUsd?: number },
+  opts?: {
+    call?: (o: GeminiCallOptions) => Promise<GeminiResult>;
+    capUsd?: number;
+    featureOverrides?: (prisma: PrismaClient, userId: string) => Promise<Map<string, FeatureState>>;
+  },
 ): Promise<AskResult> {
   const text = typeof body.text === 'string' ? body.text.trim().slice(0, MAX_ASK_CHARS) : '';
   if (!text) return { status: 'empty' };
@@ -230,13 +235,20 @@ export async function askPanchang(
   const context: AskContext = { act: actId, date, time };
   const compound = isCompoundAsk(t, matchedActs.length);
 
-  // Helper to optionally run Tier 2 Copilot when enabled for compound/multi-act/comparative/multi-day queries
+  // Helper to optionally run Tier 2 Copilot when enabled (per-user override or global HAPPY_HOURS_AI=1)
   const maybeCopilot = async (
     fallback: AskReply,
     seedDates: string[],
     initialTools: ToolCallRecord[],
   ): Promise<AskResult> => {
-    if (!compound || !isHappyHoursAiEnabled()) {
+    if (!compound) {
+      return { status: 'ok', ...fallback, tier: fallback.tier ?? 'deterministic' };
+    }
+    const aiAccess = await resolveHappyHoursAiAccess(deps.prisma, userId, {
+      ...(opts?.featureOverrides ? { featureOverrides: opts.featureOverrides } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+    if (!aiAccess.enabled) {
       return { status: 'ok', ...fallback, tier: fallback.tier ?? 'deterministic' };
     }
     const horizonDates = Array.from({ length: 14 }, (_, i) => addDays(now.date, i));
@@ -280,6 +292,7 @@ export async function askPanchang(
         initialTools,
         dayRowsByDate,
         fallback,
+        aiAccessSource: aiAccess.source,
         ...(typeof body.confirmQuota === 'boolean' ? { confirmQuota: body.confirmQuota } : {}),
       },
     );

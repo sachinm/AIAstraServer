@@ -24,7 +24,7 @@ describe('catalogue', () => {
     for (const k of ['feature.face.short', 'feature.periods', 'feature.key_dates', 'feature.why_panel', 'feature.card_chat', 'feature.confirm', 'feature.voice']) {
       expect(featureDef(k)).toMatchObject({ default: 'on', minPlan: 'free' });
     }
-    for (const k of ['feature.calendar', 'feature.table', 'feature.timeframes', 'feature.plan_tool', 'feature.info', 'feature.breakdown_face', 'feature.research_face']) {
+    for (const k of ['feature.calendar', 'feature.table', 'feature.timeframes', 'feature.plan_tool', 'feature.info', 'feature.breakdown_face', 'feature.research_face', 'feature.happy_hours.ai']) {
       expect(featureDef(k)!.default).toBe('off');
     }
   });
