@@ -9,6 +9,38 @@ import { buildPlaceOfBirth, normalizeGender, normalizeLanguage, validateComplete
 import { enqueueKundliSync } from './kundliQueueService.js';
 import { scheduleKundliSync } from './kundliSyncWorker.js';
 
+import type { BirthTimeCertainty } from '../reading/happyHours/types.js';
+
+export const BIRTH_TIME_CERTAINTIES = ['exact', 'approximate', 'unknown'] as const;
+
+export function normalizeBirthTimeCertainty(raw: unknown): BirthTimeCertainty {
+  if (typeof raw !== 'string') return 'exact';
+  const v = raw.trim().toLowerCase();
+  if (v === 'approximate' || v === 'unknown') return v;
+  return 'exact';
+}
+
+function parseOptionalBirthTimeCertainty(raw: unknown): { ok: true; value: BirthTimeCertainty | null } | { ok: false; message: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  if (typeof raw !== 'string') return { ok: false, message: 'Choose a valid birth time certainty (exact, approximate, or unknown).' };
+  const v = raw.trim().toLowerCase();
+  if (v === 'exact' || v === 'approximate' || v === 'unknown') return { ok: true, value: v };
+  return { ok: false, message: 'Choose a valid birth time certainty (exact, approximate, or unknown).' };
+}
+
+async function syncBirthTimeCertaintyFact(db: PrismaClient, userId: string, certainty: BirthTimeCertainty): Promise<void> {
+  const personFact = (db as unknown as { personFact?: PrismaClient['personFact'] }).personFact;
+  if (!personFact?.upsert) return;
+  const now = new Date();
+  await personFact
+    .upsert({
+      where: { user_id_key: { user_id: userId, key: 'birth.time_certainty' } },
+      create: { user_id: userId, key: 'birth.time_certainty', value: certainty, source: 'tapped', confirmed_at: now },
+      update: { value: certainty, source: 'tapped', confirmed_at: now, updated_at: now },
+    })
+    .catch(() => undefined);
+}
+
 export type CompleteProfileResult =
   | { success: true; message: string; referral_code: string }
   | { success: false; message: string; referral_code: null };
@@ -64,7 +96,17 @@ export async function completeProfile(
     return { success: true, message: 'Your profile is already complete.', referral_code: code };
   }
 
-  const valid = validateCompleteProfile(input);
+  let profileBody: unknown = input;
+  let rawCertainty: unknown;
+  if (input && typeof input === 'object' && !Array.isArray(input) && 'birth_time_certainty' in input) {
+    const { birth_time_certainty, ...rest } = input as Record<string, unknown>;
+    rawCertainty = birth_time_certainty;
+    profileBody = rest;
+  }
+  const certaintyCheck = parseOptionalBirthTimeCertainty(rawCertainty);
+  if (!certaintyCheck.ok) return fail(certaintyCheck.message);
+
+  const valid = validateCompleteProfile(profileBody);
   if (!valid.ok) return fail(valid.message);
   const p = valid.data;
 
@@ -78,21 +120,24 @@ export async function completeProfile(
   const place = buildPlaceOfBirth(p.city, p.country_code);
   const time = `${p.time_of_birth}:00`;
   const language = (input as { language?: unknown } | null)?.language;
+  const updateData: Record<string, unknown> = {
+    // sealed by the client's PII extension when PII_WRITE_MODE=sealed (docs/privacy/02 B1.4)
+    date_of_birth: p.date_of_birth,
+    time_of_birth: time,
+    place_of_birth: place,
+    country_code: p.country_code,
+    city: p.city,
+    gender: p.gender,
+    profile_complete: true,
+    ...(language ? { language: normalizeLanguage(language) } : {}),
+    ...(certaintyCheck.value ? { birth_time_certainty: certaintyCheck.value } : {}),
+    ...(referredBy ? { referred_by_user_id: referredBy } : {}),
+  };
   await db.auth.update({
     where: { id: userId },
-    data: {
-      // sealed by the client's PII extension when PII_WRITE_MODE=sealed (docs/privacy/02 B1.4)
-      date_of_birth: p.date_of_birth,
-      time_of_birth: time,
-      place_of_birth: place,
-      country_code: p.country_code,
-      city: p.city,
-      gender: p.gender,
-      profile_complete: true,
-      ...(language ? { language: normalizeLanguage(language) } : {}),
-      ...(referredBy ? { referred_by_user_id: referredBy } : {}),
-    },
+    data: updateData as Prisma.AuthUpdateInput,
   });
+  if (certaintyCheck.value) await syncBirthTimeCertaintyFact(db, userId, certaintyCheck.value);
   const referralCode = await ensureReferralCode(db, userId, user.referral_code);
 
   const kundliId = await enqueueKundliSync(db, userId).catch((err) => {
@@ -150,6 +195,7 @@ export type UpdateProfileInput = {
   country_code?: string | null;
   city?: string | null;
   language?: string | null;
+  birth_time_certainty?: string | null;
 };
 
 export type UpdateProfileResult =
@@ -207,6 +253,9 @@ export async function updateProfile(
   if (!valid.ok) return fail(valid.message);
   const p = valid.data;
 
+  const certaintyCheck = parseOptionalBirthTimeCertainty(input.birth_time_certainty);
+  if (!certaintyCheck.ok) return fail(certaintyCheck.message);
+
   const birthChanged =
     p.date_of_birth !== current.date_of_birth ||
     p.time_of_birth !== current.time_of_birth ||
@@ -218,6 +267,7 @@ export async function updateProfile(
 
   const data: Record<string, unknown> = { gender: p.gender };
   if (given(input.language)) data.language = normalizeLanguage(input.language);
+  if (certaintyCheck.value) data.birth_time_certainty = certaintyCheck.value;
   if (name) Object.assign(data, { name, username: name });
   if (birthChanged) {
     const place = buildPlaceOfBirth(p.city, p.country_code);
@@ -231,7 +281,8 @@ export async function updateProfile(
       kundli_added: false,
     });
   }
-  await db.auth.update({ where: { id: userId }, data });
+  await db.auth.update({ where: { id: userId }, data: data as Prisma.AuthUpdateInput });
+  if (certaintyCheck.value) await syncBirthTimeCertaintyFact(db, userId, certaintyCheck.value);
   if (!birthChanged) return { success: true, message: 'Profile updated.', rebuild: false };
 
   await db.kundliData.deleteMany({ where: { kundli: { user_id: userId } } });
@@ -265,6 +316,7 @@ export type OwnProfileFields = {
   time_of_birth: string | null;
   country_code: string | null;
   city: string | null;
+  birth_time_certainty: BirthTimeCertainty;
 };
 
 /**
@@ -278,6 +330,7 @@ export function ownProfileFields(row: {
   time_of_birth?: string | null;
   country_code?: string | null;
   city?: string | null;
+  birth_time_certainty?: string | null;
 }): OwnProfileFields {
   const dobRaw = row.date_of_birth?.trim() ?? '';
   const dobMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(dobRaw);
@@ -293,5 +346,6 @@ export function ownProfileFields(row: {
     time_of_birth: tob,
     country_code: row.country_code?.trim() ? row.country_code.trim().toUpperCase() : null,
     city: row.city?.trim() ? row.city.trim() : null,
+    birth_time_certainty: normalizeBirthTimeCertainty(row.birth_time_certainty),
   };
 }

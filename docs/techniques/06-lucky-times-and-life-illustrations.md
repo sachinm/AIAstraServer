@@ -1,12 +1,12 @@
 # Volume 06 — Lucky Times (`lucky.*`) & Life Reading (`life.*`) One-Per-Page Illustrations
 
-> **Format**: One illustration per page (`Page 1 of 21` through `Page 21 of 21`), separated by `---`.  
-> **Boards**: `lucky` (Pages 1–17: 4 shared Panchang/Overlay techniques + 13 Act Scenarios) · `timeline` (Pages 18–21: 4 Life Reading & Long-Term Mahadasha Charter techniques)  
-> **Code References**: [`src/techniques/catalog.ts`](../../src/techniques/catalog.ts) · [`src/reading/luckyTimes/scenarios.ts`](../../src/reading/luckyTimes/scenarios.ts) · [`src/reading/luckyTimes/windows.ts`](../../src/reading/luckyTimes/windows.ts) · [`src/reading/luckyTimes/service.ts`](../../src/reading/luckyTimes/service.ts) · [`src/reading/life/promise.ts`](../../src/reading/life/promise.ts) · [`src/reading/life/timing.ts`](../../src/reading/life/timing.ts) · [`src/reading/life/charter.ts`](../../src/reading/life/charter.ts) · [`src/reading/life/compose.ts`](../../src/reading/life/compose.ts)
+> **Format**: One illustration per page (`Page 1 of 24` through `Page 24 of 24`), separated by `---`.  
+> **Boards**: `lucky` (Pages 1–20: 7 shared Panchang/Overlay/Copilot techniques + 13 Act Scenarios) · `timeline` (Pages 21–24: 4 Life Reading & Long-Term Mahadasha Charter techniques)  
+> **Code References**: [`src/techniques/catalog.ts`](../../src/techniques/catalog.ts) · [`src/reading/luckyTimes/scenarios.ts`](../../src/reading/luckyTimes/scenarios.ts) · [`src/reading/luckyTimes/windows.ts`](../../src/reading/luckyTimes/windows.ts) · [`src/reading/luckyTimes/service.ts`](../../src/reading/luckyTimes/service.ts) · [`src/reading/happyHours/timingPack.ts`](../../src/reading/happyHours/timingPack.ts) · [`src/reading/happyHours/tools.ts`](../../src/reading/happyHours/tools.ts) · [`src/reading/happyHours/copilot.ts`](../../src/reading/happyHours/copilot.ts) · [`src/reading/life/promise.ts`](../../src/reading/life/promise.ts) · [`src/reading/life/timing.ts`](../../src/reading/life/timing.ts) · [`src/reading/life/charter.ts`](../../src/reading/life/charter.ts) · [`src/reading/life/compose.ts`](../../src/reading/life/compose.ts)
 
 ---
 
-## Page 1 of 21 — `lucky.day_tables`: Shared Day Tables per Place (5 Reference Timezones)
+## Page 1 of 24 — `lucky.day_tables`: Shared Day Tables per Place (5 Reference Timezones)
 
 | Field | Value |
 |---|---|
@@ -44,7 +44,7 @@ flowchart LR
 
 ---
 
-## Page 2 of 21 — `lucky.panchang_limbs`: The Five Limbs of the Day (`vara, tithi, nakshatra, yoga, karana`)
+## Page 2 of 24 — `lucky.panchang_limbs`: The Five Limbs of the Day (`vara, tithi, nakshatra, yoga, karana`)
 
 | Field | Value |
 |---|---|
@@ -84,7 +84,7 @@ flowchart LR
 
 ---
 
-## Page 3 of 21 — `lucky.avoid_bands`: Avoid Bands and Good Spans of the Day
+## Page 3 of 24 — `lucky.avoid_bands`: Avoid Bands and Good Spans of the Day
 
 | Field | Value |
 |---|---|
@@ -121,7 +121,7 @@ flowchart LR
 
 ---
 
-## Page 4 of 21 — `lucky.personal_overlay`: Personal Overlay (`tara, chandra bala` and the Chart Marks)
+## Page 4 of 24 — `lucky.personal_overlay`: Personal Overlay (`tara, chandra bala` and the Chart Marks)
 
 | Field | Value |
 |---|---|
@@ -165,7 +165,7 @@ flowchart LR
 
 ---
 
-## Page 5 of 21 — `lucky.work.sign_contract`: Sign a Contract
+## Page 5 of 24 — `lucky.work.sign_contract`: Sign a Contract
 
 | Field | Value |
 |---|---|
@@ -203,7 +203,7 @@ flowchart LR
 
 ---
 
-## Page 6 of 21 — `lucky.work.send_resume`: Send a Resume or Application
+## Page 6 of 24 — `lucky.work.send_resume`: Send a Resume or Application
 
 | Field | Value |
 |---|---|
@@ -238,7 +238,7 @@ flowchart LR
 
 ---
 
-## Page 7 of 21 — `lucky.work.interview`: Interview or Pitch
+## Page 7 of 24 — `lucky.work.interview`: Interview or Pitch
 
 | Field | Value |
 |---|---|
@@ -273,7 +273,7 @@ flowchart LR
 
 ---
 
-## Page 8 of 21 — `lucky.work.ask_raise`: Ask for a Raise
+## Page 8 of 24 — `lucky.work.ask_raise`: Ask for a Raise
 
 | Field | Value |
 |---|---|
@@ -308,7 +308,7 @@ flowchart LR
 
 ---
 
-## Page 9 of 21 — `lucky.work.start_project`: Start a Project
+## Page 9 of 24 — `lucky.work.start_project`: Start a Project
 
 | Field | Value |
 |---|---|
@@ -343,7 +343,7 @@ flowchart LR
 
 ---
 
-## Page 10 of 21 — `lucky.work.hard_talk_boss`: A Hard Talk with the Boss
+## Page 10 of 24 — `lucky.work.hard_talk_boss`: A Hard Talk with the Boss
 
 | Field | Value |
 |---|---|
@@ -378,7 +378,7 @@ flowchart LR
 
 ---
 
-## Page 11 of 21 — `lucky.love.ask_out`: Ask Someone Out
+## Page 11 of 24 — `lucky.love.ask_out`: Ask Someone Out
 
 | Field | Value |
 |---|---|
@@ -413,7 +413,7 @@ flowchart LR
 
 ---
 
-## Page 12 of 21 — `lucky.love.first_date`: A First Date
+## Page 12 of 24 — `lucky.love.first_date`: A First Date
 
 | Field | Value |
 |---|---|
@@ -448,7 +448,7 @@ flowchart LR
 
 ---
 
-## Page 13 of 21 — `lucky.love.clear_air`: Clear the Air
+## Page 13 of 24 — `lucky.love.clear_air`: Clear the Air
 
 | Field | Value |
 |---|---|
@@ -483,7 +483,7 @@ flowchart LR
 
 ---
 
-## Page 14 of 21 — `lucky.money.invest_buy`: Invest or Buy
+## Page 14 of 24 — `lucky.money.invest_buy`: Invest or Buy
 
 | Field | Value |
 |---|---|
@@ -518,7 +518,7 @@ flowchart LR
 
 ---
 
-## Page 15 of 21 — `lucky.travel.set_out`: Set Out on a Journey
+## Page 15 of 24 — `lucky.travel.set_out`: Set Out on a Journey
 
 | Field | Value |
 |---|---|
@@ -553,7 +553,7 @@ flowchart LR
 
 ---
 
-## Page 16 of 21 — `lucky.study.exam_submit`: Exam or Submit
+## Page 16 of 24 — `lucky.study.exam_submit`: Exam or Submit
 
 | Field | Value |
 |---|---|
@@ -588,7 +588,7 @@ flowchart LR
 
 ---
 
-## Page 17 of 21 — `lucky.home.start_routine`: Start a Routine
+## Page 17 of 24 — `lucky.home.start_routine`: Start a Routine
 
 | Field | Value |
 |---|---|
@@ -623,7 +623,122 @@ flowchart LR
 
 ---
 
-## Page 18 of 21 — `life.promise_scale`: Life Areas — The Weighed Promise Scale (13 Areas)
+## Page 18 of 24 — `lucky.personal_pack`: Personal Timing Pack for Happy Hours
+
+| Field | Value |
+|---|---|
+| **Technique ID / Title** | `lucky.personal_pack` — Personal Timing Pack for Happy Hours |
+| **Category / Board / Status** | `self` · `lucky` · `built` |
+| **Charts Declared** | `panchang:{tithi,nakshatra,weekday,hora,muhurta,kalams,yoga,karana,chandra_bala}`, `nakshatra:tara`, `dasha:vimshottari` |
+| **Selectors** | `boards: ['lucky']` |
+| **Reader Pieces** | `reader:panchang/panchang_day` · `reader:activation/activation_row` · `reader:person/person_pack` |
+| **Agent Piece** | `agent:lucky.scenario_windows` (`kind: 'code'`, `system: 'none'`) |
+| **Output Piece** | `output:personal_pack.v1` (sealed in `technique_outputs`, 45m used-cache recycle) |
+| **Date-Range Window Cache** | `freshness: 'daily'` · `scope: 'kundli'` |
+| **Code & Source** | `src/reading/happyHours/timingPack.ts buildPersonalTimingPack, loadOrBuildTimingPack` (`docs/happy-hours/03-wp1-plan.md`) |
+
+```mermaid
+flowchart LR
+    subgraph Inputs["14-Day Panchang + Sanitized Personal Overlay + Confirmed Facts"]
+        P_DAY["reader:panchang/panchang_day<br/>14-day Panchang & sanitized overlay"]
+        P_ACT["reader:activation/activation_row<br/>Running Mahadasha / Antardasha summary"]
+        P_PER["reader:person/person_pack<br/>Confirmed person_facts, declined_topics, picks, past outcomes"]
+    end
+
+    subgraph PackBuilder["PII-Free Pack Assembly (buildPersonalTimingPack)"]
+        B1["1. Strip all PII (name, email, DOB, TOB, raw coordinates)"]
+        B2["2. Enforce birthTimeCertainty & Moon boundary sanitization"]
+        B3["3. Pad stablePrefix deterministically to >= 1,024 tokens"]
+        B1 --> B2 --> B3
+    end
+
+    subgraph Output["Sealed Daily Cache"]
+        OUT["output:personal_pack.v1 -> technique_outputs (45m recycle)"]
+    end
+
+    P_DAY & P_ACT & P_PER --> B1
+    B3 --> OUT
+```
+
+---
+
+## Page 19 of 24 — `lucky.muhurta_tools`: Deterministic Muhurta Tools (Tier 1 & Copilot Tool Layer)
+
+| Field | Value |
+|---|---|
+| **Technique ID / Title** | `lucky.muhurta_tools` — Deterministic Muhurta Tools (Tier 1 & Copilot Tool Layer) |
+| **Category / Board / Status** | `self` · `lucky` · `built` |
+| **Charts Declared** | `panchang:{tithi,nakshatra,weekday,hora,muhurta,kalams,yoga,karana}` |
+| **Selectors** | `boards: ['lucky']` |
+| **Reader Pieces** | `reader:panchang/panchang_day` · `reader:text/text_in` |
+| **Agent Piece** | `agent:lucky.scenario_windows` (`kind: 'code'`, `system: 'none'`) |
+| **Output Piece** | `output:muhurta_tools.v1` |
+| **Date-Range Window Cache** | `freshness: 'daily'` · `scope: 'question'` |
+| **Code & Source** | `src/reading/happyHours/tools.ts getDayTool, getMonthTool, checkTimeTool, findTimesTool, explainRulesTool` (`docs/happy-hours/02 §2`) |
+
+```mermaid
+flowchart LR
+    subgraph Inputs["Stored DayRow + Sanitized PersonalDay + Normalized Query"]
+        P_DAY["reader:panchang/panchang_day"]
+        P_TXT["reader:text/text_in (date, minute, act)"]
+    end
+
+    subgraph PureTools["5 Pure Read-Only Tools (Zero AI / Zero DB)"]
+        T1["get_day & get_month"]
+        T2["check_time (active + order 5 Chandrashtama/Tara restraints)"]
+        T3["find_times & explain_rules (zero Rahu Kaal overlap)"]
+    end
+
+    subgraph Output["Verified Tool Payloads"]
+        OUT["output:muhurta_tools.v1 + exact allowedClocks & allowedDates"]
+    end
+
+    P_DAY & P_TXT --> T1 & T2 & T3
+    T1 & T2 & T3 --> OUT
+```
+
+---
+
+## Page 20 of 24 — `lucky.ai_copilot`: Happy Hours AI Muhurta Copilot (Tier 2)
+
+| Field | Value |
+|---|---|
+| **Technique ID / Title** | `lucky.ai_copilot` — Happy Hours AI Muhurta Copilot (Tier 2) |
+| **Category / Board / Status** | `self` · `lucky` · `built` |
+| **Charts Declared** | `panchang:{tithi,nakshatra,weekday,hora,muhurta,kalams,yoga,karana,chandra_bala}`, `nakshatra:tara`, `dasha:vimshottari` |
+| **Selectors** | `boards: ['lucky']` |
+| **Reader Pieces** | `reader:panchang/panchang_day` · `reader:activation/activation_row` · `reader:person/person_pack` · `reader:text/text_in` |
+| **Agent Piece** | `agent:happy_hours.copilot` (`kind: 'llm'`, `system: 'src/reading/prompts/happyHours/copilot.md'`, `user: ['TODAY', 'FACTS', 'QUESTION']`) |
+| **Output Piece** | `output:copilot_reply.v1` |
+| **Date-Range Window Cache** | `freshness: 'daily'` · `scope: 'question'` (prefix cached via Gemini `cachedContents` + `llm_cache_entries`, 45m used-cache recycle) |
+| **Code & Source** | `src/reading/happyHours/copilot.ts answerWithCopilot; verifier.ts verifyCopilotReply; ask.ts askPanchang` (`docs/happy-hours/03-wp1-plan.md`) |
+
+```mermaid
+flowchart LR
+    subgraph PrefixCache["Cached PII-Free Prefix (parts[0], >= 1,024 tokens)"]
+        PACK["PersonalTimingPack.stablePrefix + happyHours/copilot.md"]
+    end
+
+    subgraph CopilotLoop["Bounded Tool Loop (HAPPY_HOURS_AI=1 & Compound Query)"]
+        C1["1. Pre-tap QuestionGate reserve"]
+        C2["2. Gemini Flash (responseSchema) + tools.ts"]
+        C3["3. Hard Temporal & Restraint Verifier"]
+        C1 --> C2 --> C3
+    end
+
+    subgraph Fallback["Fail-Closed Output"]
+        OK["Commit quota + return verified card & why"]
+        FB["Release quota + transparent Tier 1 fallback"]
+    end
+
+    PACK --> C2
+    C3 -->|"PASS"| OK
+    C3 -->|"FAIL / TIMEOUT"| FB
+```
+
+---
+
+## Page 21 of 24 — `life.promise_scale`: Life Areas — The Weighed Promise Scale (13 Areas)
 
 | Field | Value |
 |---|---|
@@ -668,7 +783,7 @@ flowchart LR
 
 ---
 
-## Page 19 of 21 — `life.timing_agreement`: Life Areas — When It Improves, by Agreement Across Systems
+## Page 22 of 24 — `life.timing_agreement`: Life Areas — When It Improves, by Agreement Across Systems
 
 | Field | Value |
 |---|---|
@@ -715,7 +830,7 @@ flowchart LR
 
 ---
 
-## Page 20 of 21 — `life.mahadasha_charter`: Remaining Largest Mahadasha (10–18+ Yrs) and Antardasha Life Charter
+## Page 23 of 24 — `life.mahadasha_charter`: Remaining Largest Mahadasha (10–18+ Yrs) and Antardasha Life Charter
 
 | Field | Value |
 |---|---|
@@ -761,7 +876,7 @@ flowchart LR
 
 ---
 
-## Page 21 of 21 — `life.dashboard`: Your Life at a Glance and Long-Term Mahadasha Charter
+## Page 24 of 24 — `life.dashboard`: Your Life at a Glance and Long-Term Mahadasha Charter
 
 | Field | Value |
 |---|---|

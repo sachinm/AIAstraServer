@@ -3,11 +3,27 @@
  * row of their place and their stored daily overlay; the rules are in rules.ts and the words in significance.ts.
  */
 import { withAgentRun } from '../../agents/registry.js';
+import { buildForYourDay } from '../happyHours/forYourDay.js';
+import { getPendingFollowUp } from '../happyHours/beginnings.js';
+import type { BirthTimeCertainty, DashaSummary, ForYourDayBlock, PendingFollowUp } from '../happyHours/types.js';
 import { dayTablePlaceKey, placeByKey, type DayTablePlace } from './places.js';
 import { abhijitHolds, beginnings, dayRestraints, RESTRAINT, restraints, ruling, tithisOf, type Favour, type Ruling } from './rules.js';
-import { addDays, personalDays, placeKeyToPreset, pullDayTables, type LuckyDeps } from './service.js';
+import {
+  addDays,
+  certaintyNoteFor,
+  personalDays,
+  placeKeyToPreset,
+  pullDayTables,
+  resolveBirthCertainty,
+  resolveMoonBoundary,
+  sanitizePersonalDay,
+  type LuckyDeps,
+  type MoonBoundary,
+} from './service.js';
 import { HOUSE_OF_LIFE, karanaMeaning, rashiFull, rashiName, solarMonthNote, starMeaning, starName, tithiMeaning, varaMeaning, yogaMeaning, type Meaning } from './significance.js';
 import { localMinutes, rangeOf, toMin, unwrapParts, type DayRow, type HinduDate, type LimbAtNoon, type NatalSigns, type PersonalDay } from './windows.js';
+
+export { resolveBirthCertainty, sanitizePersonalDay };
 
 export const MONTH_DAYS = 30;
 /** the most days one request may ask for; the page asks three times for its thirty days */
@@ -39,13 +55,16 @@ export interface Part {
   night: boolean;
 }
 export interface ForYou {
-  rashi: string;
-  lagna: string;
+  rashi: string | null;
+  lagna: string | null;
   surya: string | null;
-  star: string;
-  chandraBala: { house: number; line: string; good: boolean | null };
-  tara: { name: string; line: string; good: boolean | null };
+  star: string | null;
+  chandraBala: { house: number; line: string; good: boolean | null } | null;
+  tara: { name: string; line: string; good: boolean | null } | null;
   houses: Array<{ from: 'Lagna' | 'Chandra' | 'Surya'; house: number; life: string }>;
+  dasha?: DashaSummary | null;
+  birthTimeCertainty?: BirthTimeCertainty;
+  certaintyNote?: string | null;
 }
 export interface PanchangDay {
   date: string;
@@ -71,7 +90,16 @@ export interface PanchangDay {
   muhurtas: Part[];
   forYou: ForYou | null;
 }
-export type DayResult = { status: 'no_place' | 'not_ready' } | { status: 'ok'; place: string; today: string; day: PanchangDay };
+export type DayResult =
+  | { status: 'no_place' | 'not_ready' }
+  | {
+      status: 'ok';
+      place: string;
+      today: string;
+      day: PanchangDay;
+      forYourDay?: ForYourDayBlock;
+      pendingFollowUp?: PendingFollowUp | null;
+    };
 
 export const clock12 = (min: number): string => {
   const m = ((Math.round(min) % 1440) + 1440) % 1440;
@@ -87,22 +115,83 @@ const TARA: Record<string, string> = {
   Pratyak: 'obstacles: hold back', Sadhana: 'accomplishment', Naidhana: 'the most adverse: begin nothing', Mitra: 'friendship', 'Parama Mitra': 'great friendship',
 };
 
-export function forYou(p: PersonalDay | undefined): ForYou | null {
-  const natal: NatalSigns | null | undefined = p?.natal;
-  const moon = p?.houses?.Mo;
-  if (!natal || !moon || !p?.chandra_bala?.house_from_moon) return null;
-  const h = p.chandra_bala.house_from_moon;
-  const good = p.chandra_bala.good ?? null;
-  const tara = p.tara?.name ?? '';
+const DASHA_GRAHA: Record<string, string> = {
+  Sun: 'Surya',
+  Moon: 'Chandra',
+  Mars: 'Mangala',
+  Mercury: 'Budha',
+  Jupiter: 'Guru',
+  Venus: 'Shukra',
+  Saturn: 'Shani',
+  Rahu: 'Rahu',
+  Ketu: 'Ketu',
+  Su: 'Surya',
+  Mo: 'Chandra',
+  Ma: 'Mangala',
+  Me: 'Budha',
+  Ju: 'Guru',
+  Ve: 'Shukra',
+  Sa: 'Shani',
+  Ra: 'Rahu',
+  Ke: 'Ketu',
+};
+
+export function formatDashaSummary(lords: readonly string[] | null | undefined): DashaSummary | null {
+  if (!lords?.length) return null;
+  const clean = lords.map((l) => l.trim()).filter(Boolean);
+  if (!clean.length) return null;
+  const name = (l: string) => DASHA_GRAHA[l] ?? l;
+  const parts: string[] = [`${name(clean[0]!)} Mahadasha`];
+  if (clean[1]) parts.push(`${name(clean[1]!)} Antardasha`);
+  return { lords: clean, line: parts.join(' · ') };
+}
+
+export function forYou(
+  p: PersonalDay | undefined,
+  opts?: {
+    dasha?: DashaSummary | null;
+    birthTimeCertainty?: BirthTimeCertainty;
+    moonBoundary?: MoonBoundary | null;
+  },
+): ForYou | null {
+  const certainty: BirthTimeCertainty = opts?.birthTimeCertainty ?? 'exact';
+  const clean = sanitizePersonalDay(p, certainty, opts?.moonBoundary);
+  const natal: NatalSigns | null | undefined = clean?.natal;
+  const moon = clean?.houses?.Mo;
+  const h = clean?.chandra_bala?.house_from_moon ?? null;
+  if (certainty === 'exact' && (!natal || !moon || !h)) return null;
+  if (!natal && !moon && !h && !clean?.tara) return null;
+
+  const good = clean?.chandra_bala?.good ?? null;
+  const tara = clean?.tara?.name ?? '';
   const house = (from: ForYou['houses'][number]['from'], n: number) => ({ from, house: n, life: HOUSE_OF_LIFE[n - 1]! });
+  const houses: ForYou['houses'] = [];
+  if (certainty === 'exact' && typeof moon?.lagna === 'number' && moon.lagna >= 1 && moon.lagna <= 12) {
+    houses.push(house('Lagna', moon.lagna));
+  }
+  if (typeof moon?.moon === 'number' && moon.moon >= 1 && moon.moon <= 12) {
+    houses.push(house('Chandra', moon.moon));
+  }
+  if (typeof moon?.sun === 'number' && moon.sun >= 1 && moon.sun <= 12) {
+    houses.push(house('Surya', moon.sun));
+  }
   return {
-    rashi: rashiFull(natal.moon_sign_index),
-    lagna: rashiFull(natal.lagna_sign_index),
-    surya: typeof natal.sun_sign_index === 'number' ? rashiFull(natal.sun_sign_index) : null,
-    star: starName(natal.moon_star_number),
-    chandraBala: { house: h, good, line: h === 8 ? 'Chandra is 8th from your Rashi: Chandrashtama. Begin nothing new.' : `Chandra is ${h === 1 ? 'in your own Rashi' : `${ordinal(h)} from your Rashi`}: Chandra Bala is ${good === true ? 'good' : good === false ? 'weak' : 'middling'}.` },
-    tara: { name: tara, good: p.tara?.good ?? null, line: `${tara} Tara, ${TARA[tara] ?? ''}.` },
-    houses: [house('Lagna', moon.lagna), house('Chandra', moon.moon), ...(typeof moon.sun === 'number' ? [house('Surya', moon.sun)] : [])],
+    rashi: typeof natal?.moon_sign_index === 'number' ? rashiFull(natal.moon_sign_index) : null,
+    lagna: certainty === 'exact' && typeof natal?.lagna_sign_index === 'number' ? rashiFull(natal.lagna_sign_index) : null,
+    surya: typeof natal?.sun_sign_index === 'number' ? rashiFull(natal.sun_sign_index) : null,
+    star: typeof natal?.moon_star_number === 'number' && natal.moon_star_number >= 1 ? starName(natal.moon_star_number) : null,
+    chandraBala: h
+      ? {
+          house: h,
+          good,
+          line: h === 8 ? 'Chandra is 8th from your Rashi: Chandrashtama. Begin nothing new.' : `Chandra is ${h === 1 ? 'in your own Rashi' : `${ordinal(h)} from your Rashi`}: Chandra Bala is ${good === true ? 'good' : good === false ? 'weak' : 'middling'}.`,
+        }
+      : null,
+    tara: tara ? { name: tara, good: clean?.tara?.good ?? null, line: `${tara} Tara, ${TARA[tara] ?? ''}.` } : null,
+    houses,
+    dasha: opts?.dasha ?? null,
+    birthTimeCertainty: certainty,
+    certaintyNote: certaintyNoteFor(certainty, opts?.moonBoundary),
   };
 }
 
@@ -119,7 +208,18 @@ function limb(kind: Limb['limb'], x: LimbAtNoon | undefined, all: LimbAtNoon[], 
   return { limb: kind, ...meaning(x.number), from: mins(x.start_hours), to: mins(x.end_hours), then: next?.number ? meaning(next.number).name : null };
 }
 
-export function buildDay(row: DayRow, personal: PersonalDay | undefined, nowMin: number | null): PanchangDay {
+export function buildDay(
+  row: DayRow,
+  personal: PersonalDay | undefined,
+  nowMin: number | null,
+  opts?: {
+    dasha?: DashaSummary | null;
+    birthTimeCertainty?: BirthTimeCertainty;
+    moonBoundary?: MoonBoundary | null;
+  },
+): PanchangDay {
+  const certainty: BirthTimeCertainty = opts?.birthTimeCertainty ?? 'exact';
+  const cleanPersonal = sanitizePersonalDay(personal, certainty, opts?.moonBoundary);
   const sunrise = toMin(row.sunrise);
   const sunset = toMin(row.sunset);
   const nextSunrise = row.next_sunrise ? toMin(row.next_sunrise) : sunrise + 1440;
@@ -135,7 +235,7 @@ export function buildDay(row: DayRow, personal: PersonalDay | undefined, nowMin:
     vara ? ({ limb: 'vara', ...vara, from: Math.round(sunrise), to: Math.round(nextSunrise), then: null } as Limb) : null,
   ].filter((x): x is Limb => x !== null);
 
-  const held = restraints(row, personal);
+  const held = restraints(row, cleanPersonal);
   const timings: Timing[] = [];
   const add = (key: string, name: string, how: string, shubh: boolean, s: { start: unknown; end: unknown } | undefined, blocked: string | null = null) => {
     const r = rangeOf(s as never);
@@ -167,8 +267,8 @@ export function buildDay(row: DayRow, personal: PersonalDay | undefined, nowMin:
   timings.sort((a, b) => rank(a.key) - rank(b.key) || a.from - b.from);
 
   const signAt = (list: DayRow['moon_signs']) => list?.find((s) => (s.start_hours ?? 0) * 60 <= Math.max(sunrise, 0) && (s.end_hours ?? 48) * 60 > sunrise)?.sign_index ?? null;
-  const surya = signAt(row.sun_signs) ?? personal?.houses?.Su?.sign ?? null;
-  const chandra = signAt(row.moon_signs) ?? personal?.houses?.Mo?.sign ?? null;
+  const surya = signAt(row.sun_signs) ?? cleanPersonal?.houses?.Su?.sign ?? null;
+  const chandra = signAt(row.moon_signs) ?? cleanPersonal?.houses?.Mo?.sign ?? null;
   const part = (from: number, to: number, name: string, note: string, shubh: boolean | null): Part => ({ name, note, shubh, from: Math.round(from), to: Math.round(to), night: from >= sunset - 1 });
   return {
     date: row.date, weekday: row.weekday ?? '', nowMin,
@@ -176,11 +276,11 @@ export function buildDay(row: DayRow, personal: PersonalDay | undefined, nowMin:
     moonrise: row.moonrise ? Math.round(toMin(row.moonrise)) : null, moonset: row.moonset ? Math.round(toMin(row.moonset)) : null,
     hinduDate: row.calendar ?? null,
     suryaRashi: surya === null ? null : rashiFull(surya), chandraRashi: chandra === null ? null : rashiFull(chandra), monthNote: surya === null ? null : solarMonthNote(surya),
-    dishaShool: row.disha_shool ?? null, limbs, ruling: ruling(row, personal, clock12), begin: beginnings(row, personal), timings,
+    dishaShool: row.disha_shool ?? null, limbs, ruling: ruling(row, cleanPersonal, clock12), begin: beginnings(row, cleanPersonal), timings,
     choghadiya: unwrapParts(row.choghadiya).map(({ from, to, part: p }) => part(from, to, p.name ?? '', CHOGHADIYA_NOTE[p.name ?? ''] ?? '', p.good ?? null)),
     horas: unwrapParts(row.horas).map(({ from, to, part: p }) => part(from, to, `${GRAHA[p.lord ?? ''] ?? p.lord} Hora`, HORA_NOTE[p.lord ?? '']?.[0] ?? '', HORA_NOTE[p.lord ?? '']?.[1] ?? null)),
     muhurtas: unwrapParts(row.muhurtas).map(({ from, to, part: p }) => part(from, to, (p.name ?? '').replace(/^./, (c) => c.toUpperCase()), '', p.good ?? null)),
-    forYou: forYou(personal),
+    forYou: forYou(cleanPersonal, { dasha: opts?.dasha, birthTimeCertainty: certainty, moonBoundary: opts?.moonBoundary }),
   };
 }
 
@@ -199,23 +299,42 @@ export async function hereOf(deps: LuckyDeps, userId: string): Promise<Here | nu
   return { preset, place, today: date, nowMin: minutes };
 }
 
-/** Day rows for the dates at the person's place, pulling only what is missing. */
+/** Day rows for the dates at the person's place, pulling missing or stale-version rows when engine is available. */
 export async function rowsFor(deps: LuckyDeps, userId: string, here: Here, dates: string[]): Promise<Map<string, DayRow>> {
+  const targetRow = await deps.prisma.chartDataType
+    ?.findUnique?.({ where: { id: 'muhurta' }, select: { calc_version: true } })
+    .catch(() => null);
+  const targetVersion =
+    typeof targetRow?.calc_version === 'string' && targetRow.calc_version.trim() ? targetRow.calc_version.trim() : null;
+
   const load = async () => {
-    const rows = await deps.prisma.dayTable.findMany({ where: { place_key: dayTablePlaceKey(here.place), ayanamsa: 'LAHIRI', date: { gte: new Date(`${dates[0]}T00:00:00Z`), lte: new Date(`${dates[dates.length - 1]}T00:00:00Z`) } }, orderBy: { date: 'asc' } });
-    return new Map(rows.map((r) => [r.date.toISOString().slice(0, 10), r.payload as unknown as DayRow]));
+    const rows = await deps.prisma.dayTable.findMany({
+      where: {
+        place_key: dayTablePlaceKey(here.place),
+        ayanamsa: 'LAHIRI',
+        date: { gte: new Date(`${dates[0]}T00:00:00Z`), lte: new Date(`${dates[dates.length - 1]}T00:00:00Z`) },
+      },
+      orderBy: { date: 'asc' },
+    });
+    return {
+      map: new Map(rows.map((r) => [r.date.toISOString().slice(0, 10), r.payload as unknown as DayRow])),
+      stale: targetVersion && deps.engine
+        ? rows.filter((r) => r.calc_version !== targetVersion).map((r) => r.date.toISOString().slice(0, 10))
+        : [],
+    };
   };
-  let rows = await load();
-  const missing = dates.filter((d) => !rows.has(d));
-  if (missing.length && deps.engine) {
+  let loaded = await load();
+  const missing = dates.filter((d) => !loaded.map.has(d));
+  const toPull = [...new Set([...missing, ...loaded.stale])];
+  if (toPull.length && deps.engine) {
     try {
-      await pullDayTables(deps, userId, here.preset, missing);
-      rows = await load();
+      await pullDayTables(deps, userId, here.preset, toPull);
+      loaded = await load();
     } catch {
       // the stored days are still shown; the failed pull is on the agent log
     }
   }
-  return rows;
+  return loaded.map;
 }
 
 const natalOf = async (deps: LuckyDeps, userId: string) => (deps.natalFor ? deps.natalFor(userId).catch(() => null) : null);
@@ -235,8 +354,30 @@ export async function getDay(deps: LuckyDeps, userId: string, q: { date?: unknow
   const date = asked < addDays(here.today, -7) || asked > addDays(here.today, MONTH_DAYS) ? now.date : asked;
   const row = (await rowsFor(deps, userId, here, [date])).get(date);
   if (!row) return { status: 'not_ready' };
-  const personal = await personalDays(deps, userId, here.preset, [date], await natalOf(deps, userId));
-  return { status: 'ok', place: here.place.name, today: now.date, day: buildDay(row, personal.get(date), date === now.date ? now.nowMin : null) };
+  const [natal, certainty] = await Promise.all([
+    natalOf(deps, userId),
+    resolveBirthCertainty(deps.prisma, userId),
+  ]);
+  const moonBoundary = await resolveMoonBoundary(deps, userId, certainty);
+  const [personal, rawLords] = await Promise.all([
+    personalDays(deps, userId, here.preset, [date], natal, { certainty, moonBoundary }),
+    natal && deps.runningDashaLordsOf ? deps.runningDashaLordsOf(natal.kundliId, date).catch(() => null) : Promise.resolve(null),
+  ]);
+  const p = sanitizePersonalDay(personal.get(date), certainty, moonBoundary);
+  const dasha = formatDashaSummary(rawLords);
+  const day = buildDay(row, p, date === now.date ? now.nowMin : null, { dasha, birthTimeCertainty: certainty, moonBoundary });
+  const [forYourDay, pendingFollowUp] = await Promise.all([
+    buildForYourDay(deps.prisma, userId, date, row, p).catch(() => undefined),
+    date === now.date ? getPendingFollowUp(deps.prisma, userId, now.date, now.nowMin).catch(() => null) : Promise.resolve(null),
+  ]);
+  return {
+    status: 'ok',
+    place: here.place.name,
+    today: now.date,
+    day,
+    ...(forYourDay !== undefined ? { forYourDay } : {}),
+    pendingFollowUp,
+  };
 }
 
 /** A tithi that begins after this sunrise and ends before the next names no day of its own (kshaya): this day carries it. */
@@ -259,7 +400,7 @@ export interface MonthDay {
   rahuKaal: { from: number; to: number } | null;
   ruling: Ruling;
   begin: Favour[];
-  you: { chandra: number; good: boolean | null; tara: string; taraGood: boolean | null; lagna: number } | null;
+  you: { chandra: number | null; good: boolean | null; tara: string | null; taraGood: boolean | null; lagna: number | null } | null;
 }
 export interface Graha {
   graha: string;
@@ -268,7 +409,18 @@ export interface Graha {
   rashi: string;
   retro: boolean;
 }
-export type MonthResult = { status: 'no_place' } | { status: 'ok'; today: string; from: string; days: MonthDay[]; missing: string[]; slow: Graha[] | null };
+export type MonthResult =
+  | { status: 'no_place' }
+  | {
+      status: 'ok';
+      today: string;
+      from: string;
+      days: MonthDay[];
+      missing: string[];
+      slow: Graha[] | null;
+      birthTimeCertainty?: BirthTimeCertainty;
+      bhavaNote?: string | null;
+    };
 
 /** Up to ten days from `from`, inside the thirty that begin today. */
 export async function getMonth(deps: LuckyDeps, userId: string, q: { from?: unknown; days?: unknown }): Promise<MonthResult> {
@@ -278,14 +430,20 @@ export async function getMonth(deps: LuckyDeps, userId: string, q: { from?: unkn
   const from = isDate(q.from) && q.from >= here.today && q.from <= last ? q.from : here.today;
   const n = Math.min(MONTH_CHUNK, Math.max(1, Number(q.days) || MONTH_CHUNK));
   const dates = Array.from({ length: n }, (_, i) => addDays(from, i)).filter((d) => d <= last);
-  const rows = await rowsFor(deps, userId, here, dates);
-  const personal = await personalDays(deps, userId, here.preset, dates, await natalOf(deps, userId));
+  const [rows, natal, certainty] = await Promise.all([
+    rowsFor(deps, userId, here, dates),
+    natalOf(deps, userId),
+    resolveBirthCertainty(deps.prisma, userId),
+  ]);
+  const moonBoundary = await resolveMoonBoundary(deps, userId, certainty);
+  const personal = await personalDays(deps, userId, here.preset, dates, natal, { certainty, moonBoundary });
+  const bhavaNote = certainty === 'exact' ? null : certaintyNoteFor(certainty, moonBoundary);
   return withAgentRun(deps.prisma, 'lucky.scenario_windows', { userId, task: `month ${from}+${n}`, input: { days: rows.size }, technique: 'lucky.avoid_bands' }, async () => {
     const days: MonthDay[] = [];
     for (const date of dates) {
       const row = rows.get(date);
       if (!row) continue;
-      const p = personal.get(date);
+      const p = sanitizePersonalDay(personal.get(date), certainty, moonBoundary);
       const at = row.at_sunrise ?? row.panchanga_at_noon ?? {};
       const t = at.tithi?.number ?? 0;
       const skipped = skippedTithi(row);
@@ -293,15 +451,46 @@ export async function getMonth(deps: LuckyDeps, userId: string, q: { from?: unkn
         const r = rangeOf(s);
         return r ? { from: Math.round(r.from), to: Math.round(r.to) } : null;
       };
+      const hasYou = Boolean(
+        p &&
+          (p.chandra_bala?.house_from_moon ||
+            p.tara?.name ||
+            (certainty === 'exact' && typeof p.houses?.Mo?.lagna === 'number')),
+      );
       days.push({
         date, weekday: row.weekday ?? '', tithi: t ? `${tithiMeaning(t).name}${skipped ? `, then ${tithiMeaning(skipped).name}` : ''}` : '', paksha: t > 15 ? 'Krishna' : 'Shukla', star: at.nakshatra?.number ? starName(at.nakshatra.number) : '',
         month: row.calendar?.purnimanta.name ?? null, mark: markOf(t) ?? markOf(skipped),
         abhijit: abhijitHolds(row) ? span(row.abhijit) : null, rahuKaal: span(row.rahu_kalam), ruling: ruling(row, p, clock12), begin: beginnings(row, p),
-        you: p?.houses?.Mo && p.chandra_bala ? { chandra: p.chandra_bala.house_from_moon ?? 0, good: p.chandra_bala.good ?? null, tara: p.tara?.name ?? '', taraGood: p.tara?.good ?? null, lagna: p.houses.Mo.lagna } : null,
+        you: hasYou
+          ? {
+              chandra: p!.chandra_bala?.house_from_moon ?? null,
+              good: p!.chandra_bala?.good ?? null,
+              tara: p!.tara?.name ?? null,
+              taraGood: p!.tara?.good ?? null,
+              lagna: certainty === 'exact' && typeof p!.houses?.Mo?.lagna === 'number' ? p!.houses.Mo.lagna : null,
+            }
+          : null,
       });
     }
-    const first = personal.get(dates[0]!)?.houses;
-    const slow = first ? (['Ju', 'Sa', 'Ra', 'Ke'] as const).filter((c) => first[c]).map((c) => ({ graha: { Ju: 'Guru', Sa: 'Shani', Ra: 'Rahu', Ke: 'Ketu' }[c], house: first[c]!.lagna, life: HOUSE_OF_LIFE[first[c]!.lagna - 1]!, rashi: rashiName(first[c]!.sign), retro: c === 'Ju' || c === 'Sa' ? first[c]!.retro : false })) : null;
-    return { value: { status: 'ok' as const, today: here.today, from, days, missing: dates.filter((d) => !rows.has(d)), slow }, output: { days: days.length } };
+    const first = certainty === 'exact' ? sanitizePersonalDay(personal.get(dates[0]!), certainty, moonBoundary)?.houses : null;
+    const slow =
+      certainty === 'exact' && first
+        ? (['Ju', 'Sa', 'Ra', 'Ke'] as const)
+            .filter((c) => first[c] && typeof first[c]!.lagna === 'number')
+            .map((c) => ({ graha: { Ju: 'Guru', Sa: 'Shani', Ra: 'Rahu', Ke: 'Ketu' }[c], house: first[c]!.lagna, life: HOUSE_OF_LIFE[first[c]!.lagna - 1]!, rashi: rashiName(first[c]!.sign), retro: c === 'Ju' || c === 'Sa' ? first[c]!.retro : false }))
+        : null;
+    return {
+      value: {
+        status: 'ok' as const,
+        today: here.today,
+        from,
+        days,
+        missing: dates.filter((d) => !rows.has(d)),
+        slow,
+        birthTimeCertainty: certainty,
+        bhavaNote,
+      },
+      output: { days: days.length },
+    };
   });
 }

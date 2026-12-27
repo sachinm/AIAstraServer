@@ -9,8 +9,8 @@ import { prismaChartDataRepo } from '../chartData/store.js';
 import { activationFor } from '../digest/activation.js';
 import { loadDigest } from '../digest/load.js';
 import type { Planet } from './scenarios.js';
-import type { EngineFetch, LuckyDeps } from './service.js';
-import type { FunctionalNature } from './windows.js';
+import type { EngineFetch, LuckyDeps, MoonBoundary } from './service.js';
+import type { DayRow, FunctionalNature } from './windows.js';
 
 export const engineAtPlace: EngineFetch = (type, fields) => fetchEngineExportAtPlace(type, fields) as Promise<unknown>;
 
@@ -98,6 +98,61 @@ export function runningDashaLordsOf(prisma: PrismaClient): NonNullable<LuckyDeps
         if (mapped) lords.add(mapped);
       }
       return lords.size > 0 ? [...lords] : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/**
+ * Checks whether Chandra changed sign or nakshatra on the user's birth date via engine `muhurta`
+ * when birth time is unknown (`WP1.3`). Never throws; returns `null` when birth coordinates are unavailable.
+ */
+export function moonBoundaryForUser(
+  prisma: PrismaClient,
+  engine: EngineFetch = engineAtPlace,
+): NonNullable<LuckyDeps['moonBoundaryFor']> {
+  const repo = prismaChartDataRepo(prisma);
+  return async (userId: string): Promise<MoonBoundary | null> => {
+    try {
+      const k = await prisma.kundli
+        ?.findFirst?.({
+          where: { user_id: userId },
+          orderBy: { created_at: 'desc' },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (!k) return null;
+      const req = await repo.kundliRequest(k.id).catch(() => null);
+      const dob = req?.params?.dob;
+      const coords = req?.coords;
+      if (!dob || !/^\d{4}-\d{2}-\d{2}$/.test(dob) || !coords) return null;
+      const raw = (await engine('muhurta', {
+        lat: coords.lat,
+        lon: coords.lon,
+        tz: coords.tz,
+        params: { from: dob, to: dob },
+      })) as { days?: DayRow[]; data?: { days?: DayRow[] } } | null;
+      const day = raw?.days?.[0] ?? raw?.data?.days?.[0];
+      if (!day) return null;
+      const overlapsBirthDate = (s: { start_hours?: number; end_hours?: number }) => {
+        const start = typeof s.start_hours === 'number' ? s.start_hours : 0;
+        const end = typeof s.end_hours === 'number' ? s.end_hours : 24;
+        return end > 0 && start < 24;
+      };
+      const signs = new Set(
+        (day.moon_signs ?? []).filter(overlapsBirthDate).map((s) => s.sign_index).filter((n) => typeof n === 'number'),
+      );
+      const stars = new Set(
+        (day.nakshatras ?? [])
+          .filter(overlapsBirthDate)
+          .map((s) => s.number)
+          .filter((n): n is number => typeof n === 'number'),
+      );
+      return {
+        signUncertain: signs.size > 1,
+        starUncertain: stars.size > 1,
+      };
     } catch {
       return null;
     }

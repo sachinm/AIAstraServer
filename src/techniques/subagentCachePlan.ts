@@ -174,6 +174,7 @@ const TECHNIQUE_TO_SUBAGENTS: Readonly<Record<string, SubAgentId[]>> = {
   'self.v2.personalizer': ['self.personalizer'],
   'self.v2.hero': ['self.personalizer'],
   'self.v3.cards': ['self.oracle', 'self.personalizer'],
+  'lucky.ai_copilot': ['happy_hours.copilot'],
 };
 
 /** Maps a technique ID to its `SubAgentId[]` in `SUBAGENT_DIGEST_SPECS`. */
@@ -617,6 +618,98 @@ export function buildTechniqueSubAgentCachePlan(t: TechniqueDef): TechniqueSubAg
         ],
         invalidationAndRecycleSweep: [
           'On rebuild, `buildDigest` calls `deleteKundliTechniqueOutputs(prisma, kundliId)` and invalidates `area_builds` so downstream caches refresh cleanly',
+        ],
+      },
+    };
+  }
+
+  // 6b. Happy Hours Personal Timing Pack & AI Muhurta Copilot (`lucky.personal_pack`, `lucky.ai_copilot`)
+  if (t.id === 'lucky.ai_copilot') {
+    return {
+      techniqueId: t.id,
+      title: t.title,
+      board: t.board,
+      category: t.category,
+      status: t.status,
+      recipe,
+      subAgents,
+      subAgentSpecs,
+      llmCacheUpload: {
+        usesLlmCache: true,
+        cacheStore: 'gemini_cached_contents+llm_cache_entries',
+        cacheKeyFormula: 'sha256(model | system(happyHours/copilot) | cachedPrefix(PersonalTimingPack.stablePrefix >= 1,024 tokens from day_tables + kundli_day_overlays + kundli_activation + person_facts))',
+        systemPromptPiece: recipe.prompt,
+        cachedPrefixReaderPieces: readerPieces,
+        digestSections,
+        perRequestSuffixFields: userFields,
+        ttlSeconds: 3600,
+      },
+      outputCache: {
+        primaryTable: 'request_ephemeral',
+        cacheKeyFormula: 'question-scoped Muhurta copilot reply over PersonalTimingPack prefix (re-uses cached PersonalTimingPack in technique_outputs)',
+        freshness: recipe.freshness,
+        scope: recipe.scope,
+        outputPiece: recipe.output,
+        recycledEvery45m: true,
+      },
+      processes: {
+        preRunDataPreparation: [
+          'Universal day tables (`day_tables`) + monthly personal overlay (`kundli_day_overlays`) + `kundli_activation` running dasha summary',
+          'Deterministic `loadOrBuildTimingPack` assembles a PII-free `PersonalTimingPack` (`stablePrefix >= 1,024 tokens`) into `technique_outputs`',
+        ],
+        preRunCacheUploadAndWarm: [
+          'Copilot call (`answerWithCopilot` -> `parts[0] = pack.stablePrefix`, `cachePrefix: true`, `cacheOwner: { userId, kundliId }`) creates/reuses Gemini `cachedContents` + `llm_cache_entries`',
+        ],
+        liveRequestExecution: [
+          'Tier 2 ask (`askPanchang` -> `answerWithCopilot`) runs bounded deterministic tool rounds (`tools.ts`) and verifies the reply via `verifyCopilotReply` (`verifier.ts`) with Tier 1 fallback',
+        ],
+        invalidationAndRecycleSweep: [
+          '`informIndividualCacheUsed({ userId, kundliId })` after copilot run; 45m `recycleIndividualCaches` & `runScheduledSweep` recycle used `llm_cache_entries` and `technique_outputs`',
+        ],
+      },
+    };
+  }
+
+  if (t.id === 'lucky.personal_pack') {
+    return {
+      techniqueId: t.id,
+      title: t.title,
+      board: t.board,
+      category: t.category,
+      status: t.status,
+      recipe,
+      subAgents,
+      subAgentSpecs,
+      llmCacheUpload: {
+        usesLlmCache: false,
+        cacheStore: 'none_deterministic_code',
+        cacheKeyFormula: 'none (deterministic PII-free PersonalTimingPack builder over day_tables, kundli_day_overlays, kundli_activation, and person_facts)',
+        systemPromptPiece: null,
+        cachedPrefixReaderPieces: readerPieces,
+        digestSections,
+        perRequestSuffixFields: [],
+        ttlSeconds: 0,
+      },
+      outputCache: {
+        primaryTable: 'technique_outputs',
+        cacheKeyFormula: 'techniqueCacheKey(v1|lucky.personal_pack|<contractHash>|<kundliId>|d:<digestVersion>|daily|<dayStart>|<dayEnd>)',
+        freshness: recipe.freshness,
+        scope: recipe.scope,
+        outputPiece: recipe.output,
+        recycledEvery45m: true,
+      },
+      processes: {
+        preRunDataPreparation: [
+          'Universal 28-day sky prepull (`day_tables`) + monthly personal overlay (`kundli_day_overlays`, sanitized for birthTimeCertainty and Moon boundary)',
+        ],
+        preRunCacheUploadAndWarm: [
+          'Deterministic `loadOrBuildTimingPack` builds the >= 1,024-token PII-free `PersonalTimingPack` and persists it to `technique_outputs` (sealed by `SEALED_MODELS`)',
+        ],
+        liveRequestExecution: [
+          'Read-through from `technique_outputs` for the local day window; consumed by `happy_hours.copilot` as `parts[0]` prefix',
+        ],
+        invalidationAndRecycleSweep: [
+          '45m per-individual inactivity recycler (`recycleIndividualCaches` deletes used `technique_outputs` rows for kundlis idle >= 45m)',
         ],
       },
     };

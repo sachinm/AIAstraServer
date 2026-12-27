@@ -22,10 +22,10 @@ change, so it is not made again and its agent is skipped until the window ends.
 
 ## 1. Counts
 
-- 149 techniques, 148 distinct pieces, 56 of them shared by two or more techniques.
-- By kind: 13 reader (13 shared), 17 prompt (3 shared), 62 output (21 shared), 56 agent (19 shared).
-- 116 recipe families; 43 techniques share their recipe with at least one other.
-- Freshness: 34 natal, 11 annual, 48 dasha, 17 daily, 25 transit, 14 question. Scope: 137 same for every question, 12 per question.
+- 152 techniques, 153 distinct pieces, 56 of them shared by two or more techniques.
+- By kind: 13 reader (13 shared), 18 prompt (3 shared), 65 output (21 shared), 57 agent (19 shared).
+- 119 recipe families; 43 techniques share their recipe with at least one other.
+- Freshness: 34 natal, 11 annual, 48 dasha, 20 daily, 25 transit, 14 question. Scope: 138 same for every question, 14 per question.
 
 ## 2. The machinery
 
@@ -85,6 +85,7 @@ flowchart LR
   subgraph m_lucky_times["lucky_times"]
     a_lucky_day_tables(["lucky.day_tables<br/>engine pull"])
     a_lucky_day_overlay(["lucky.day_overlay<br/>engine pull"])
+    a_happy_hours_copilot(["happy_hours.copilot<br/>model"])
     a_lucky_scenario_windows(["lucky.scenario_windows<br/>code"])
   end
   subgraph m_area["area"]
@@ -173,6 +174,7 @@ flowchart LR
   a_family_year --> area_love
   a_family_year --> area_self
   a_family_year --> area_work
+  a_happy_hours_copilot --> area_self
   a_life_dashboard --> area_general
   a_lineman_love --> area_love
   a_lineman_love --> area_self
@@ -246,6 +248,7 @@ flowchart LR
 | `reading.step` | Reading step | code | reading/step | 0 | — |
 | `lucky.day_tables` | Day tables puller | engine pull | lucky_times/data | 1 | self |
 | `lucky.day_overlay` | Personal day overlay puller | engine pull | lucky_times/personal | 1 | self |
+| `happy_hours.copilot` | Happy Hours Muhurta Copilot | model | lucky_times/copilot | 1 | self |
 | `area.career_inputs` | Career inputs loader | engine pull | area/career | 10 | work |
 | `area.career_map` | Career map builder | code | area/career | 10 | work |
 | `digest.build` | Kundli digest builder | code | digest/build | 1 | general |
@@ -281,7 +284,7 @@ flowchart LR
 | `work.reading_oracle` | Work reading oracle | model | work/reading | 1 | work |
 | `area.love_board` | Love board builder | code | area/love | 12 | love |
 | `life.dashboard` | Life reading dashboard | code | life/dashboard | 4 | general |
-| `lucky.scenario_windows` | Scenario windows builder | code | lucky_times/scenarios | 15 | self, love, work |
+| `lucky.scenario_windows` | Scenario windows builder | code | lucky_times/scenarios | 17 | self, love, work |
 | `research.self_dashboard_builder` | Research Self Dashboard QA builder | code | area/research_self | 1 | self |
 | `research.love_dashboard_builder` | Research Love Dashboard QA builder | code | area/research_love | 1 | love |
 | `research.work_dashboard_builder` | Research Work Dashboard QA builder | code | area/research_work | 1 | work |
@@ -518,7 +521,7 @@ flowchart LR
 | `life.mahadasha_charter` | Remaining largest Mahadasha (10-18+ yrs) and Antardasha life charter | `house/house_card` D1 houses of the area; D9 and the owning varga, primary house<br/>`planet/planet_card` D1 karakas of the area; the primary house lord in D9 and the owning varga<br/>`yoga/yoga_row` D1 yogas on the area houses or their lords<br/>`activation/activation_row` every family, levels 1-2, today to +15 years, the area houses<br/>`annual/annual_row` TP and VP of each year a window touches, D1 card of the primary house<br/>`transit/transit_row` stored natal-overlay double_transit windows and Saturn/Rahu/Ketu rows (read only; none fetched) | code | `life_charter.v1` | `life.dashboard` | `life.dashboard` | transit · kundli |
 | `life.dashboard` | Your life at a glance and long-term Mahadasha charter | `house/house_card` D1 houses of the area; D9 and the owning varga, primary house<br/>`planet/planet_card` D1 karakas of the area; the primary house lord in D9 and the owning varga<br/>`yoga/yoga_row` D1 yogas on the area houses or their lords<br/>`activation/activation_row` every family, levels 1-2, today to +15 years, the area houses<br/>`annual/annual_row` TP and VP of each year a window touches, D1 card of the primary house<br/>`transit/transit_row` stored natal-overlay double_transit windows and Saturn/Rahu/Ketu rows (read only; none fetched) | code | `life_reading.v2` | `life.dashboard` |  | transit · kundli |
 
-## 5. Self (You board and its Lucky times) (64 techniques)
+## 5. Self (You board and its Lucky times) (67 techniques)
 
 ```mermaid
 flowchart LR
@@ -532,12 +535,14 @@ flowchart LR
     r_reader_planet_planet_card["planet as planet_card<br/>natal"]
     r_reader_point_point_row["point as point_row<br/>natal"]
     r_reader_star_star_profile["star as star_profile<br/>natal"]
+    r_reader_text_text_in["text as text_in<br/>question"]
     r_reader_transit_transit_row["transit as transit_row<br/>transit"]
     r_reader_yoga_yoga_row["yoga as yoga_row<br/>natal"]
   end
   subgraph P["Prompt pieces"]
     p_prompt_src_reading_prompts_common_reader_system_md[/"common/reader-system.md"/]
     p_prompt_src_reading_prompts_concordance_md[/"concordance.md"/]
+    p_prompt_src_reading_prompts_happyHours_copilot_md[/"happyHours/copilot.md"/]
     p_prompt_src_reading_prompts_oracle_self_areas_v2_md[/"oracle/self-areas-v2.md"/]
     p_prompt_src_reading_prompts_oracle_self_cards_v3_md[/"oracle/self-cards-v3.md"/]
     p_prompt_src_reading_prompts_oracle_self_md[/"oracle/self.md"/]
@@ -549,10 +554,13 @@ flowchart LR
     f_self_2["self.* (2)<br/>2 techniques<br/>area_board.v1 · natal"]
     f_self_reading_2["self.reading.* (2)<br/>2 techniques<br/>self_panel.v1 · natal"]
     f_self_reading_2["self.reading.* (2)<br/>2 techniques<br/>self_panel.v1 · dasha"]
+    f_lucky_ai_copilot["lucky.ai_copilot<br/>Happy Hours AI Muhurta Copilot (Tier 2)<br/>copilot_reply.v1 · daily"]
     f_lucky_avoid_bands["lucky.avoid_bands<br/>Avoid bands and good spans of the day<br/>day_bands.v1 · daily"]
     f_lucky_day_tables["lucky.day_tables<br/>Shared day tables per place<br/>day_tables.v1 · daily"]
+    f_lucky_muhurta_tools["lucky.muhurta_tools<br/>Deterministic Muhurta Tools (Tier 1 & Copilot Tool Layer)<br/>muhurta_tools.v1 · daily"]
     f_lucky_panchang_limbs["lucky.panchang_limbs<br/>The five limbs of the day (vara, tithi, nakshatra, yoga, karana)<br/>limbs.v1 · daily"]
     f_lucky_personal_overlay["lucky.personal_overlay<br/>Personal overlay (tara, chandra bala and the chart marks)<br/>day_overlay.v1 · daily"]
+    f_lucky_personal_pack["lucky.personal_pack<br/>Personal Timing Pack for Happy Hours<br/>personal_pack.v1 · daily"]
     f_reading_clock_sheet["reading.clock.sheet<br/>Clock sheet: one period clock read alone, span by span<br/>clock_sheet.v1 · dasha"]
     f_reading_concordance["reading.concordance<br/>Agreed ledger: where the clocks agree, counted in code<br/>agreed_ledger.v1 · dasha"]
     f_reading_lens_thread["reading.lens.thread<br/>Lens thread: one subject read across the chart before its cards<br/>lens_thread.v1 · dasha"]
@@ -605,6 +613,7 @@ flowchart LR
     a_agent_family_sky(["family.sky<br/>model"])
     a_agent_family_varga(["family.varga<br/>model"])
     a_agent_family_year(["family.year<br/>model"])
+    a_agent_happy_hours_copilot(["happy_hours.copilot<br/>model"])
     a_agent_lineman_love(["lineman.love<br/>model"])
     a_agent_lineman_self(["lineman.self<br/>model"])
     a_agent_lineman_work(["lineman.work<br/>model"])
@@ -643,16 +652,29 @@ flowchart LR
   r_reader_house_house_card --> f_self_reading_2
   r_reader_planet_planet_card --> f_self_reading_2
   f_self_reading_2 --- a_agent_self_reading_panel
+  r_reader_activation_activation_row --> f_lucky_ai_copilot
+  r_reader_panchang_panchang_day --> f_lucky_ai_copilot
+  r_reader_person_person_pack --> f_lucky_ai_copilot
+  r_reader_text_text_in --> f_lucky_ai_copilot
+  p_prompt_src_reading_prompts_happyHours_copilot_md --> f_lucky_ai_copilot
+  f_lucky_ai_copilot --- a_agent_happy_hours_copilot
   r_reader_panchang_panchang_day --> f_lucky_avoid_bands
   f_lucky_avoid_bands --- a_agent_lucky_scenario_windows
   r_reader_panchang_panchang_day --> f_lucky_day_tables
   f_lucky_day_tables --- a_agent_lucky_day_tables
+  r_reader_panchang_panchang_day --> f_lucky_muhurta_tools
+  r_reader_text_text_in --> f_lucky_muhurta_tools
+  f_lucky_muhurta_tools --- a_agent_lucky_scenario_windows
   r_reader_panchang_panchang_day --> f_lucky_panchang_limbs
   f_lucky_panchang_limbs --- a_agent_lucky_scenario_windows
   r_reader_activation_activation_row --> f_lucky_personal_overlay
   r_reader_panchang_panchang_day --> f_lucky_personal_overlay
   r_reader_planet_planet_card --> f_lucky_personal_overlay
   f_lucky_personal_overlay --- a_agent_lucky_day_overlay
+  r_reader_activation_activation_row --> f_lucky_personal_pack
+  r_reader_panchang_panchang_day --> f_lucky_personal_pack
+  r_reader_person_person_pack --> f_lucky_personal_pack
+  f_lucky_personal_pack --- a_agent_lucky_scenario_windows
   r_reader_activation_activation_row --> f_reading_clock_sheet
   p_prompt_src_reading_prompts_common_reader_system_md --> f_reading_clock_sheet
   f_reading_clock_sheet --- a_agent_reading_clock
@@ -852,6 +874,9 @@ flowchart LR
 | `lucky.personal_overlay` | Personal overlay (tara, chandra bala and the chart marks) | `panchang/panchang_day` the person's overlay for the same days (tara, chandra bala, grade)<br/>`planet/planet_card` D1 cards of the seven hora lords (nature column)<br/>`activation/activation_row` periods running on each day, every system | code | `day_overlay.v1` | `lucky.day_overlay` |  | daily · kundli |
 | `lucky.day_tables` | Shared day tables per place | `panchang/panchang_day` the place's day rows today −7 … today +14 (five limbs, horas, avoid bands, good spans) | code | `day_tables.v1` | `lucky.day_tables` |  | daily · kundli |
 | `lucky.panchang_limbs` | The five limbs of the day (vara, tithi, nakshatra, yoga, karana) | `panchang/panchang_day` the place's day rows today −7 … today +14: vara, tithi, nakshatra, yoga, karana with end times | code | `limbs.v1` | `lucky.scenario_windows` | `lucky.avoid_bands` | daily · kundli |
+| `lucky.personal_pack` | Personal Timing Pack for Happy Hours | `panchang/panchang_day` the place's day rows today −7 … today +14 (five limbs, horas, avoid bands, good spans)<br/>`activation/activation_row` running Mahadasha and Antardasha lords covering today from kundli_activation<br/>`person/person_pack` PII-free confirmed person_facts, declined_topics, scenario picks, and beginning outcomes | code | `personal_pack.v1` | `lucky.scenario_windows` |  | daily · kundli |
+| `lucky.muhurta_tools` | Deterministic Muhurta Tools (Tier 1 & Copilot Tool Layer) | `panchang/panchang_day` the place's day rows today −7 … today +14 (five limbs, horas, avoid bands, good spans)<br/>`text/text_in` normalized date, clock minute, and scenario act tokens from the ask bar | code | `muhurta_tools.v1` | `lucky.scenario_windows` |  | daily · question |
+| `lucky.ai_copilot` | Happy Hours AI Muhurta Copilot (Tier 2) | `panchang/panchang_day` the place's day rows today −7 … today +14 (five limbs, horas, avoid bands, good spans)<br/>`activation/activation_row` running Mahadasha and Antardasha lords covering today from kundli_activation<br/>`person/person_pack` PII-free PersonalTimingPack stable prefix (>= 1,024 tokens)<br/>`text/text_in` user question, date context, and deterministic tool call records | `happyHours/copilot.md` | `copilot_reply.v1` | `happy_hours.copilot` |  | daily · question |
 | `self.promise` | Natal promise of houses 1, 4 and 5 with the Moon | `house/house_card` D1,D9,D20,D24,D12,D4,D7,D60 houses 1,4,5,9,12<br/>`planet/planet_card` D1 and D9 cards of the lagna lord, the Moon, the Sun, the 4th and 5th lords, Mercury, Jupiter, Ketu and AK<br/>`point/point_row` AK, SL, AL<br/>`yoga/yoga_row` yogas and doshas joining houses 1,4,5,9,12 or their lords or the lagna lord, the Moon, the Sun, the 4th and 5th lords, Mercury, Jupiter, Ketu and AK | code | `area_board.v1` | `area.self_board` |  | natal · kundli |
 | `self.affliction` | Afflictions on houses 1, 4 and 5 with the Moon | `house/house_card` D1,D9,D20,D24,D12,D4,D7,D60 houses 1,4,5,9,12<br/>`planet/planet_card` D1 and D9 cards of the lagna lord, the Moon, the Sun, the 4th and 5th lords, Mercury, Jupiter, Ketu and AK<br/>`yoga/yoga_row` yogas and doshas joining houses 1,4,5,9,12 or their lords or the lagna lord, the Moon, the Sun, the 4th and 5th lords, Mercury, Jupiter, Ketu and AK<br/>`activation/activation_row` running and next periods of the afflicting planets, houses 1,4,5,9,12 | code | `area_board.v1` | `area.self_board` |  | dasha · kundli |
 | `self.protection` | What protects houses 1, 4 and 5 with the Moon | `house/house_card` D1,D9,D20,D24,D12,D4,D7,D60 houses 1,4,5,9,12<br/>`planet/planet_card` D1 and D9 cards of the lagna lord, the Moon, the Sun, the 4th and 5th lords, Mercury, Jupiter, Ketu and AK<br/>`point/point_row` AK, SL, AL<br/>`yoga/yoga_row` yogas and doshas joining houses 1,4,5,9,12 or their lords or the lagna lord, the Moon, the Sun, the 4th and 5th lords, Mercury, Jupiter, Ketu and AK | code | `area_board.v1` | `area.self_board` |  | natal · kundli |
@@ -1323,154 +1348,159 @@ flowchart LR
 
 | Kind | Piece | Freshness | Used by | Areas | Filters |
 |---|---|---|---|---|---|
-| reader | `planet/planet_card` | natal | 84 of 149 | general, self, love, work | 47 |
-| reader | `activation/activation_row` | dasha | 74 of 149 | general, self, love, work | 47 |
-| reader | `house/house_card` | natal | 66 of 149 | general, self, love, work | 41 |
-| reader | `point/point_row` | natal | 39 of 149 | general, self, love, work | 27 |
-| reader | `yoga/yoga_row` | natal | 36 of 149 | general, self, love, work | 19 |
-| reader | `annual/annual_row` | annual | 31 of 149 | general, self, love, work | 18 |
-| reader | `transit/transit_row` | transit | 26 of 149 | general, self, love, work | 12 |
-| reader | `star/star_profile` | natal | 19 of 149 | general, self, love, work | 9 |
-| reader | `panchang/panchang_day` | daily | 17 of 149 | self, love, work | 3 |
-| reader | `findings/findings_in` | question | 14 of 149 | general, self, love, work | 10 |
-| reader | `text/text_in` | question | 4 of 149 | general | 3 |
-| reader | `person/person_pack` | natal | 2 of 149 | self | 2 |
-| reader | `prashna/prashna_card` | question | 2 of 149 | general | 2 |
-| prompt | `common/reader-system.md` |  | 5 of 149 | self |  |
-| prompt | `oracle/self.md` |  | 3 of 149 | self, love, work |  |
-| prompt | `personalizer/self.md` |  | 2 of 149 | self |  |
-| prompt | `db:clarify.system` |  | 1 of 149 | general |  |
-| prompt | `annual.md` |  | 1 of 149 | general |  |
-| prompt | `concordance.md` |  | 1 of 149 | self |  |
-| prompt | `intake.md` |  | 1 of 149 | general |  |
-| prompt | `oracle/self-areas-v2.md` |  | 1 of 149 | self |  |
-| prompt | `oracle/self-cards-v3.md` |  | 1 of 149 | self |  |
-| prompt | `oracle/system.md` |  | 1 of 149 | general |  |
-| prompt | `oracle/validator.md` |  | 1 of 149 | general |  |
-| prompt | `prashna.md` |  | 1 of 149 | general |  |
-| prompt | `readers/_shared.md` |  | 1 of 149 | general |  |
-| prompt | `v2/dasha.md` |  | 1 of 149 | general |  |
-| prompt | `v2/nakshatra.md` |  | 1 of 149 | general |  |
-| prompt | `v2/promise.md` |  | 1 of 149 | general |  |
-| prompt | `v2/transit.md` |  | 1 of 149 | general |  |
-| output | `area_board.v1` |  | 16 of 149 | self, love |  |
-| output | `windows.v1` |  | 13 of 149 | self, love, work |  |
-| output | `self_v2.area_brief` |  | 12 of 149 | self |  |
-| output | `findings.v2` |  | 11 of 149 | general |  |
-| output | `board_panel.v1` |  | 8 of 149 | love, work |  |
-| output | `self_panel.v1` |  | 8 of 149 | self |  |
-| output | `career_map.v1` |  | 5 of 149 | work |  |
-| output | `board_diagnosis.v1` |  | 3 of 149 | self, love, work |  |
-| output | `board_subarea.v1` |  | 3 of 149 | love |  |
-| output | `code_audit.v1` |  | 3 of 149 | self, love, work |  |
-| output | `family_vote.v1` |  | 3 of 149 | work |  |
-| output | `purview.v1` |  | 3 of 149 | self, love, work |  |
-| output | `self_clock.v1` |  | 3 of 149 | self, love, work |  |
-| output | `self_reading.v1` |  | 3 of 149 | self, love, work |  |
-| output | `answer.markdown` |  | 2 of 149 | general, self |  |
-| output | `board_chapters.v1` |  | 2 of 149 | love, work |  |
-| output | `board_struggle.v1` |  | 2 of 149 | love, work |  |
-| output | `board_year.v1` |  | 2 of 149 | love, work |  |
-| output | `intent.v1` |  | 2 of 149 | general |  |
-| output | `kundli_digest.v1` |  | 2 of 149 | general |  |
-| output | `self_v3_cards.v1` |  | 2 of 149 | self |  |
-| output | `agreed_ledger.v1` |  | 1 of 149 | self |  |
-| output | `career_blind_charter.v1` |  | 1 of 149 | work |  |
-| output | `career_blind_unified.v1` |  | 1 of 149 | work |  |
-| output | `career_method5_tajaka.v1` |  | 1 of 149 | work |  |
-| output | `career_monthly_7system.v1` |  | 1 of 149 | work |  |
-| output | `career_weekly_56w.v1` |  | 1 of 149 | work |  |
-| output | `clock_sheet.v1` |  | 1 of 149 | self |  |
-| output | `day_bands.v1` |  | 1 of 149 | self |  |
-| output | `day_overlay.v1` |  | 1 of 149 | self |  |
-| output | `day_tables.v1` |  | 1 of 149 | self |  |
-| output | `kundli_activation.v1` |  | 1 of 149 | general |  |
-| output | `lens_thread.v1` |  | 1 of 149 | self |  |
-| output | `life_charter.v1` |  | 1 of 149 | general |  |
-| output | `life_promise.v1` |  | 1 of 149 | general |  |
-| output | `life_reading.v2` |  | 1 of 149 | general |  |
-| output | `life_windows.v1` |  | 1 of 149 | general |  |
-| output | `limbs.v1` |  | 1 of 149 | self |  |
-| output | `love_relationship_arc.v1` |  | 1 of 149 | love |  |
-| output | `now_card.v1` |  | 1 of 149 | self |  |
-| output | `research_love_dashboard.v1` |  | 1 of 149 | love |  |
-| output | `research_self_dashboard.v1` |  | 1 of 149 | self |  |
-| output | `research_verifier_audit.v1` |  | 1 of 149 | self |  |
-| output | `research_work_dashboard.v1` |  | 1 of 149 | work |  |
-| output | `self_character_arc.v1` |  | 1 of 149 | self |  |
-| output | `self_personality_joy.v1` |  | 1 of 149 | self |  |
-| output | `self_v2_cards.v1` |  | 1 of 149 | self |  |
-| output | `self_v2_hero.v1` |  | 1 of 149 | self |  |
-| output | `self_v2_oracle.v1` |  | 1 of 149 | self |  |
-| output | `self_v2.body_facts` |  | 1 of 149 | self |  |
-| output | `self_v2.clock_resolution` |  | 1 of 149 | self |  |
-| output | `self_v2.mind_facts` |  | 1 of 149 | self |  |
-| output | `self_v2.period_frame` |  | 1 of 149 | self |  |
-| output | `self_v2.presence_facts` |  | 1 of 149 | self |  |
-| output | `self_v2.profile_pack` |  | 1 of 149 | self |  |
-| output | `self_v2.promise_ledger` |  | 1 of 149 | self |  |
-| output | `self_v2.risk_ledger` |  | 1 of 149 | self |  |
-| output | `self_v2.window_set` |  | 1 of 149 | self |  |
-| output | `self_v2.year_frame` |  | 1 of 149 | self |  |
-| output | `validator.v1` |  | 1 of 149 | general |  |
-| output | `vote_check.v1` |  | 1 of 149 | work |  |
-| output | `work_character_arc.v1` |  | 1 of 149 | work |  |
-| agent | `self.reading_panel` |  | 24 of 149 | self |  |
-| agent | `lucky.scenario_windows` |  | 15 of 149 | self, love, work |  |
-| agent | `area.love_board` |  | 12 of 149 | love |  |
-| agent | `love.reading_panel` |  | 11 of 149 | love |  |
-| agent | `work.reading_panel` |  | 11 of 149 | work |  |
-| agent | `area.career_inputs` |  | 10 of 149 | work |  |
-| agent | `area.career_map` |  | 10 of 149 | work |  |
-| agent | `area.self_board` |  | 10 of 149 | self |  |
-| agent | `self.sub` |  | 10 of 149 | self |  |
-| agent | `family.dasha` |  | 4 of 149 | self, love, work |  |
-| agent | `family.rasi` |  | 4 of 149 | self, love, work |  |
-| agent | `family.sky` |  | 4 of 149 | self, love, work |  |
-| agent | `family.varga` |  | 4 of 149 | self, love, work |  |
-| agent | `family.year` |  | 4 of 149 | self, love, work |  |
-| agent | `life.dashboard` |  | 4 of 149 | general |  |
-| agent | `self.personalizer` |  | 3 of 149 | self |  |
-| agent | `lineman.love` |  | 2 of 149 | self, love |  |
-| agent | `lineman.self` |  | 2 of 149 | self |  |
-| agent | `lineman.work` |  | 2 of 149 | self, work |  |
-| agent | `card.chat` |  | 1 of 149 | self |  |
-| agent | `digest.activation` |  | 1 of 149 | general |  |
-| agent | `digest.annual_set` |  | 1 of 149 | general |  |
-| agent | `digest.build` |  | 1 of 149 | general |  |
-| agent | `love.reading_oracle` |  | 1 of 149 | love |  |
-| agent | `lucky.day_overlay` |  | 1 of 149 | self |  |
-| agent | `lucky.day_tables` |  | 1 of 149 | self |  |
-| agent | `reading.analyst.annual` |  | 1 of 149 | general |  |
-| agent | `reading.analyst.dasha` |  | 1 of 149 | general |  |
-| agent | `reading.analyst.nakshatra` |  | 1 of 149 | general |  |
-| agent | `reading.analyst.prashna` |  | 1 of 149 | general |  |
-| agent | `reading.analyst.promise` |  | 1 of 149 | general |  |
-| agent | `reading.analyst.transit` |  | 1 of 149 | general |  |
-| agent | `reading.clarify` |  | 1 of 149 | general |  |
-| agent | `reading.clarify_monitor` |  | 1 of 149 | general |  |
-| agent | `reading.clock` |  | 1 of 149 | self |  |
-| agent | `reading.code.jaimini` |  | 1 of 149 | general |  |
-| agent | `reading.code.person` |  | 1 of 149 | general |  |
-| agent | `reading.code.strength_yoga` |  | 1 of 149 | general |  |
-| agent | `reading.code.varga_dynamics` |  | 1 of 149 | general |  |
-| agent | `reading.concordance` |  | 1 of 149 | self |  |
-| agent | `reading.intake` |  | 1 of 149 | general |  |
-| agent | `reading.oracle` |  | 1 of 149 | general |  |
-| agent | `reading.reader` |  | 1 of 149 | general |  |
-| agent | `reading.synth` |  | 1 of 149 | general |  |
-| agent | `reading.validator` |  | 1 of 149 | general |  |
-| agent | `research.love_dashboard_builder` |  | 1 of 149 | love |  |
-| agent | `research.self_dashboard_builder` |  | 1 of 149 | self |  |
-| agent | `research.technical_verifier` |  | 1 of 149 | self |  |
-| agent | `research.work_dashboard_builder` |  | 1 of 149 | work |  |
-| agent | `self.card.oracle` |  | 1 of 149 | self |  |
-| agent | `self.card.personalizer` |  | 1 of 149 | self |  |
-| agent | `self.now` |  | 1 of 149 | self |  |
-| agent | `self.oracle.v2` |  | 1 of 149 | self |  |
-| agent | `self.oracle.v3` |  | 1 of 149 | self |  |
-| agent | `self.reading_oracle` |  | 1 of 149 | self |  |
-| agent | `work.reading_oracle` |  | 1 of 149 | work |  |
+| reader | `planet/planet_card` | natal | 84 of 152 | general, self, love, work | 47 |
+| reader | `activation/activation_row` | dasha | 76 of 152 | general, self, love, work | 48 |
+| reader | `house/house_card` | natal | 66 of 152 | general, self, love, work | 41 |
+| reader | `point/point_row` | natal | 39 of 152 | general, self, love, work | 27 |
+| reader | `yoga/yoga_row` | natal | 36 of 152 | general, self, love, work | 19 |
+| reader | `annual/annual_row` | annual | 31 of 152 | general, self, love, work | 18 |
+| reader | `transit/transit_row` | transit | 26 of 152 | general, self, love, work | 12 |
+| reader | `panchang/panchang_day` | daily | 20 of 152 | self, love, work | 3 |
+| reader | `star/star_profile` | natal | 19 of 152 | general, self, love, work | 9 |
+| reader | `findings/findings_in` | question | 14 of 152 | general, self, love, work | 10 |
+| reader | `text/text_in` | question | 6 of 152 | general, self | 5 |
+| reader | `person/person_pack` | natal | 4 of 152 | self | 4 |
+| reader | `prashna/prashna_card` | question | 2 of 152 | general | 2 |
+| prompt | `common/reader-system.md` |  | 5 of 152 | self |  |
+| prompt | `oracle/self.md` |  | 3 of 152 | self, love, work |  |
+| prompt | `personalizer/self.md` |  | 2 of 152 | self |  |
+| prompt | `db:clarify.system` |  | 1 of 152 | general |  |
+| prompt | `annual.md` |  | 1 of 152 | general |  |
+| prompt | `concordance.md` |  | 1 of 152 | self |  |
+| prompt | `happyHours/copilot.md` |  | 1 of 152 | self |  |
+| prompt | `intake.md` |  | 1 of 152 | general |  |
+| prompt | `oracle/self-areas-v2.md` |  | 1 of 152 | self |  |
+| prompt | `oracle/self-cards-v3.md` |  | 1 of 152 | self |  |
+| prompt | `oracle/system.md` |  | 1 of 152 | general |  |
+| prompt | `oracle/validator.md` |  | 1 of 152 | general |  |
+| prompt | `prashna.md` |  | 1 of 152 | general |  |
+| prompt | `readers/_shared.md` |  | 1 of 152 | general |  |
+| prompt | `v2/dasha.md` |  | 1 of 152 | general |  |
+| prompt | `v2/nakshatra.md` |  | 1 of 152 | general |  |
+| prompt | `v2/promise.md` |  | 1 of 152 | general |  |
+| prompt | `v2/transit.md` |  | 1 of 152 | general |  |
+| output | `area_board.v1` |  | 16 of 152 | self, love |  |
+| output | `windows.v1` |  | 13 of 152 | self, love, work |  |
+| output | `self_v2.area_brief` |  | 12 of 152 | self |  |
+| output | `findings.v2` |  | 11 of 152 | general |  |
+| output | `board_panel.v1` |  | 8 of 152 | love, work |  |
+| output | `self_panel.v1` |  | 8 of 152 | self |  |
+| output | `career_map.v1` |  | 5 of 152 | work |  |
+| output | `board_diagnosis.v1` |  | 3 of 152 | self, love, work |  |
+| output | `board_subarea.v1` |  | 3 of 152 | love |  |
+| output | `code_audit.v1` |  | 3 of 152 | self, love, work |  |
+| output | `family_vote.v1` |  | 3 of 152 | work |  |
+| output | `purview.v1` |  | 3 of 152 | self, love, work |  |
+| output | `self_clock.v1` |  | 3 of 152 | self, love, work |  |
+| output | `self_reading.v1` |  | 3 of 152 | self, love, work |  |
+| output | `answer.markdown` |  | 2 of 152 | general, self |  |
+| output | `board_chapters.v1` |  | 2 of 152 | love, work |  |
+| output | `board_struggle.v1` |  | 2 of 152 | love, work |  |
+| output | `board_year.v1` |  | 2 of 152 | love, work |  |
+| output | `intent.v1` |  | 2 of 152 | general |  |
+| output | `kundli_digest.v1` |  | 2 of 152 | general |  |
+| output | `self_v3_cards.v1` |  | 2 of 152 | self |  |
+| output | `agreed_ledger.v1` |  | 1 of 152 | self |  |
+| output | `career_blind_charter.v1` |  | 1 of 152 | work |  |
+| output | `career_blind_unified.v1` |  | 1 of 152 | work |  |
+| output | `career_method5_tajaka.v1` |  | 1 of 152 | work |  |
+| output | `career_monthly_7system.v1` |  | 1 of 152 | work |  |
+| output | `career_weekly_56w.v1` |  | 1 of 152 | work |  |
+| output | `clock_sheet.v1` |  | 1 of 152 | self |  |
+| output | `copilot_reply.v1` |  | 1 of 152 | self |  |
+| output | `day_bands.v1` |  | 1 of 152 | self |  |
+| output | `day_overlay.v1` |  | 1 of 152 | self |  |
+| output | `day_tables.v1` |  | 1 of 152 | self |  |
+| output | `kundli_activation.v1` |  | 1 of 152 | general |  |
+| output | `lens_thread.v1` |  | 1 of 152 | self |  |
+| output | `life_charter.v1` |  | 1 of 152 | general |  |
+| output | `life_promise.v1` |  | 1 of 152 | general |  |
+| output | `life_reading.v2` |  | 1 of 152 | general |  |
+| output | `life_windows.v1` |  | 1 of 152 | general |  |
+| output | `limbs.v1` |  | 1 of 152 | self |  |
+| output | `love_relationship_arc.v1` |  | 1 of 152 | love |  |
+| output | `muhurta_tools.v1` |  | 1 of 152 | self |  |
+| output | `now_card.v1` |  | 1 of 152 | self |  |
+| output | `personal_pack.v1` |  | 1 of 152 | self |  |
+| output | `research_love_dashboard.v1` |  | 1 of 152 | love |  |
+| output | `research_self_dashboard.v1` |  | 1 of 152 | self |  |
+| output | `research_verifier_audit.v1` |  | 1 of 152 | self |  |
+| output | `research_work_dashboard.v1` |  | 1 of 152 | work |  |
+| output | `self_character_arc.v1` |  | 1 of 152 | self |  |
+| output | `self_personality_joy.v1` |  | 1 of 152 | self |  |
+| output | `self_v2_cards.v1` |  | 1 of 152 | self |  |
+| output | `self_v2_hero.v1` |  | 1 of 152 | self |  |
+| output | `self_v2_oracle.v1` |  | 1 of 152 | self |  |
+| output | `self_v2.body_facts` |  | 1 of 152 | self |  |
+| output | `self_v2.clock_resolution` |  | 1 of 152 | self |  |
+| output | `self_v2.mind_facts` |  | 1 of 152 | self |  |
+| output | `self_v2.period_frame` |  | 1 of 152 | self |  |
+| output | `self_v2.presence_facts` |  | 1 of 152 | self |  |
+| output | `self_v2.profile_pack` |  | 1 of 152 | self |  |
+| output | `self_v2.promise_ledger` |  | 1 of 152 | self |  |
+| output | `self_v2.risk_ledger` |  | 1 of 152 | self |  |
+| output | `self_v2.window_set` |  | 1 of 152 | self |  |
+| output | `self_v2.year_frame` |  | 1 of 152 | self |  |
+| output | `validator.v1` |  | 1 of 152 | general |  |
+| output | `vote_check.v1` |  | 1 of 152 | work |  |
+| output | `work_character_arc.v1` |  | 1 of 152 | work |  |
+| agent | `self.reading_panel` |  | 24 of 152 | self |  |
+| agent | `lucky.scenario_windows` |  | 17 of 152 | self, love, work |  |
+| agent | `area.love_board` |  | 12 of 152 | love |  |
+| agent | `love.reading_panel` |  | 11 of 152 | love |  |
+| agent | `work.reading_panel` |  | 11 of 152 | work |  |
+| agent | `area.career_inputs` |  | 10 of 152 | work |  |
+| agent | `area.career_map` |  | 10 of 152 | work |  |
+| agent | `area.self_board` |  | 10 of 152 | self |  |
+| agent | `self.sub` |  | 10 of 152 | self |  |
+| agent | `family.dasha` |  | 4 of 152 | self, love, work |  |
+| agent | `family.rasi` |  | 4 of 152 | self, love, work |  |
+| agent | `family.sky` |  | 4 of 152 | self, love, work |  |
+| agent | `family.varga` |  | 4 of 152 | self, love, work |  |
+| agent | `family.year` |  | 4 of 152 | self, love, work |  |
+| agent | `life.dashboard` |  | 4 of 152 | general |  |
+| agent | `self.personalizer` |  | 3 of 152 | self |  |
+| agent | `lineman.love` |  | 2 of 152 | self, love |  |
+| agent | `lineman.self` |  | 2 of 152 | self |  |
+| agent | `lineman.work` |  | 2 of 152 | self, work |  |
+| agent | `card.chat` |  | 1 of 152 | self |  |
+| agent | `digest.activation` |  | 1 of 152 | general |  |
+| agent | `digest.annual_set` |  | 1 of 152 | general |  |
+| agent | `digest.build` |  | 1 of 152 | general |  |
+| agent | `happy_hours.copilot` |  | 1 of 152 | self |  |
+| agent | `love.reading_oracle` |  | 1 of 152 | love |  |
+| agent | `lucky.day_overlay` |  | 1 of 152 | self |  |
+| agent | `lucky.day_tables` |  | 1 of 152 | self |  |
+| agent | `reading.analyst.annual` |  | 1 of 152 | general |  |
+| agent | `reading.analyst.dasha` |  | 1 of 152 | general |  |
+| agent | `reading.analyst.nakshatra` |  | 1 of 152 | general |  |
+| agent | `reading.analyst.prashna` |  | 1 of 152 | general |  |
+| agent | `reading.analyst.promise` |  | 1 of 152 | general |  |
+| agent | `reading.analyst.transit` |  | 1 of 152 | general |  |
+| agent | `reading.clarify` |  | 1 of 152 | general |  |
+| agent | `reading.clarify_monitor` |  | 1 of 152 | general |  |
+| agent | `reading.clock` |  | 1 of 152 | self |  |
+| agent | `reading.code.jaimini` |  | 1 of 152 | general |  |
+| agent | `reading.code.person` |  | 1 of 152 | general |  |
+| agent | `reading.code.strength_yoga` |  | 1 of 152 | general |  |
+| agent | `reading.code.varga_dynamics` |  | 1 of 152 | general |  |
+| agent | `reading.concordance` |  | 1 of 152 | self |  |
+| agent | `reading.intake` |  | 1 of 152 | general |  |
+| agent | `reading.oracle` |  | 1 of 152 | general |  |
+| agent | `reading.reader` |  | 1 of 152 | general |  |
+| agent | `reading.synth` |  | 1 of 152 | general |  |
+| agent | `reading.validator` |  | 1 of 152 | general |  |
+| agent | `research.love_dashboard_builder` |  | 1 of 152 | love |  |
+| agent | `research.self_dashboard_builder` |  | 1 of 152 | self |  |
+| agent | `research.technical_verifier` |  | 1 of 152 | self |  |
+| agent | `research.work_dashboard_builder` |  | 1 of 152 | work |  |
+| agent | `self.card.oracle` |  | 1 of 152 | self |  |
+| agent | `self.card.personalizer` |  | 1 of 152 | self |  |
+| agent | `self.now` |  | 1 of 152 | self |  |
+| agent | `self.oracle.v2` |  | 1 of 152 | self |  |
+| agent | `self.oracle.v3` |  | 1 of 152 | self |  |
+| agent | `self.reading_oracle` |  | 1 of 152 | self |  |
+| agent | `work.reading_oracle` |  | 1 of 152 | work |  |
 
 ## 9. Recipe families
 
@@ -1529,10 +1559,13 @@ flowchart LR
 | `love.relationship_arc` | 1 | `activation/activation_row`, `annual/annual_row`, `house/house_card`, `planet/planet_card`, `point/point_row` | code | `love_relationship_arc.v1` | `area.love_board` | dasha |
 | `love.transit` | 1 | `house/house_card`, `transit/transit_row` | code | `area_board.v1` | `area.love_board` | transit |
 | `love.varga` | 1 | `house/house_card`, `planet/planet_card`, `point/point_row` | code | `area_board.v1` | `area.love_board` | natal |
+| `lucky.ai_copilot` | 1 | `activation/activation_row`, `panchang/panchang_day`, `person/person_pack`, `text/text_in` | `happyHours/copilot.md` | `copilot_reply.v1` | `happy_hours.copilot` | daily |
 | `lucky.avoid_bands` | 1 | `panchang/panchang_day` | code | `day_bands.v1` | `lucky.scenario_windows` | daily |
 | `lucky.day_tables` | 1 | `panchang/panchang_day` | code | `day_tables.v1` | `lucky.day_tables` | daily |
+| `lucky.muhurta_tools` | 1 | `panchang/panchang_day`, `text/text_in` | code | `muhurta_tools.v1` | `lucky.scenario_windows` | daily |
 | `lucky.panchang_limbs` | 1 | `panchang/panchang_day` | code | `limbs.v1` | `lucky.scenario_windows` | daily |
 | `lucky.personal_overlay` | 1 | `activation/activation_row`, `panchang/panchang_day`, `planet/planet_card` | code | `day_overlay.v1` | `lucky.day_overlay` | daily |
+| `lucky.personal_pack` | 1 | `activation/activation_row`, `panchang/panchang_day`, `person/person_pack` | code | `personal_pack.v1` | `lucky.scenario_windows` | daily |
 | `reading.clock.sheet` | 1 | `activation/activation_row` | `common/reader-system.md` | `clock_sheet.v1` | `reading.clock` | dasha |
 | `reading.concordance` | 1 | `activation/activation_row` | `concordance.md` | `agreed_ledger.v1` | `reading.concordance` | dasha |
 | `reading.lens.thread` | 1 | `activation/activation_row` | `common/reader-system.md` | `lens_thread.v1` | `lineman.love`, `lineman.self`, `lineman.work` | dasha |
@@ -1605,7 +1638,7 @@ the same stored output.
 | natal | open: valid until the digest version or the contract changes | 34 | 29 | 5 |
 | annual | the running year chart (fallback `TECHNIQUE_ANNUAL_FALLBACK_DAYS`, default 90 days) | 11 | 10 | 1 |
 | dasha | the running dasha period (fallback `TECHNIQUE_DASHA_FALLBACK_DAYS`, default 30 days) | 48 | 46 | 2 |
-| daily | the local day at the place (UTC day when no place is given) | 17 | 17 | 0 |
+| daily | the local day at the place (UTC day when no place is given) | 20 | 18 | 2 |
 | transit | a `TECHNIQUE_TRANSIT_WINDOW_HOURS` window aligned to the clock (default 2 hours) | 25 | 24 | 1 |
 | question | not reusable: made for each question | 14 | 11 | 3 |
 
@@ -1616,7 +1649,7 @@ Reader pieces applied with many different filters: each filter is free text toda
 
 | Reader piece | Distinct filters |
 |---|---|
-| `activation/activation_row` | 47 |
+| `activation/activation_row` | 48 |
 | `planet/planet_card` | 47 |
 | `house/house_card` | 41 |
 | `point/point_row` | 27 |
@@ -1625,9 +1658,9 @@ Reader pieces applied with many different filters: each filter is free text toda
 | `transit/transit_row` | 12 |
 | `findings/findings_in` | 10 |
 | `star/star_profile` | 9 |
+| `text/text_in` | 5 |
+| `person/person_pack` | 4 |
 | `panchang/panchang_day` | 3 |
-| `text/text_in` | 3 |
-| `person/person_pack` | 2 |
 | `prashna/prashna_card` | 2 |
 
 Pieces used by one technique only (candidates to fold into a shared piece, or genuinely special):
@@ -1635,6 +1668,7 @@ Pieces used by one technique only (candidates to fold into a shared piece, or ge
 - `prompt:db:clarify.system`
 - `prompt:src/reading/prompts/annual.md`
 - `prompt:src/reading/prompts/concordance.md`
+- `prompt:src/reading/prompts/happyHours/copilot.md`
 - `prompt:src/reading/prompts/intake.md`
 - `prompt:src/reading/prompts/oracle/self-areas-v2.md`
 - `prompt:src/reading/prompts/oracle/self-cards-v3.md`
@@ -1653,6 +1687,7 @@ Pieces used by one technique only (candidates to fold into a shared piece, or ge
 - `output:career_monthly_7system.v1`
 - `output:career_weekly_56w.v1`
 - `output:clock_sheet.v1`
+- `output:copilot_reply.v1`
 - `output:day_bands.v1`
 - `output:day_overlay.v1`
 - `output:day_tables.v1`
@@ -1664,7 +1699,9 @@ Pieces used by one technique only (candidates to fold into a shared piece, or ge
 - `output:life_windows.v1`
 - `output:limbs.v1`
 - `output:love_relationship_arc.v1`
+- `output:muhurta_tools.v1`
 - `output:now_card.v1`
+- `output:personal_pack.v1`
 - `output:research_love_dashboard.v1`
 - `output:research_self_dashboard.v1`
 - `output:research_verifier_audit.v1`
@@ -1691,6 +1728,7 @@ Pieces used by one technique only (candidates to fold into a shared piece, or ge
 - `agent:digest.activation`
 - `agent:digest.annual_set`
 - `agent:digest.build`
+- `agent:happy_hours.copilot`
 - `agent:love.reading_oracle`
 - `agent:lucky.day_overlay`
 - `agent:lucky.day_tables`

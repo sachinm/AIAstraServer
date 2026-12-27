@@ -1,0 +1,1 @@
+ALTER TABLE "auth" ADD COLUMN IF NOT EXISTS "birth_time_certainty" VARCHAR(16) NOT NULL DEFAULT 'exact';
