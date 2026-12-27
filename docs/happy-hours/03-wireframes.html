@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Happy Hours wireframes</title>
+<style>
+:root{--ink:#1d1f27;--soft:#5f6472;--line:#c9ccd6;--fill:#f1f2f6;--amber:#b45309;--good:#047857;--bad:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,"Segoe UI",sans-serif;color:var(--ink);background:#fff}
+main{max-width:1280px;margin:0 auto;padding:32px 24px 80px}
+h1{font-size:28px;margin:0 0 8px}h2{font-size:21px;margin:0}
+.lead{max-width:75ch;color:var(--soft)}
+nav{display:flex;flex-wrap:wrap;gap:4px 18px;padding:14px 0;margin:16px 0 0;border-block:1px solid var(--line)}
+nav a{color:var(--ink)}
+section.s{padding:40px 0 8px;border-bottom:1px solid var(--line)}
+.head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.tag{font-size:13px;font-weight:600;border:1px solid;border-radius:4px;padding:1px 8px}
+.built{color:var(--good)}.todo{color:var(--amber)}
+.row{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start;margin:20px 0 28px}
+.phone{width:340px;flex:none;border:2px solid var(--ink);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;min-height:560px;background:#fff}
+.desk{flex:1 1 640px;min-width:0;border:2px solid var(--ink);border-radius:10px;overflow:hidden;background:#fff}
+.bar{padding:10px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between}
+.tabs{display:flex;gap:16px;overflow:hidden;padding:8px 16px 0;border-bottom:1px solid var(--line);color:var(--soft);white-space:nowrap}
+.tabs b{color:var(--ink);border-bottom:3px solid var(--amber)}.tabs span,.tabs b{padding-bottom:6px}
+.body{padding:14px 16px;flex:1}
+.box{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.big{font-size:19px;font-weight:600;line-height:1.3}.sm{font-size:13px;color:var(--soft)}
+.rule{border-left:3px solid var(--amber);padding-left:10px;margin:10px 0}
+.li{display:flex;gap:10px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}.li:first-of-type{border-top:0}
+.g::before,.r::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:var(--good)}.r::before{background:var(--bad)}
+.t{white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
+.ask{border-top:1px solid var(--line);padding:10px 16px;background:var(--fill)}
+.in{display:flex;gap:8px}.in div{flex:1;border:1px solid var(--soft);border-radius:20px;padding:8px 14px;color:var(--soft);background:#fff}
+.btn{display:inline-block;border:1px solid var(--ink);border-radius:20px;padding:8px 14px;font-weight:600;background:#fff}
+.pri{background:var(--amber);border-color:var(--amber);color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chips span{border:1px solid var(--line);border-radius:16px;padding:5px 11px;font-size:13px;background:#fff}
+.two{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.notes{flex:1 1 300px;max-width:62ch}.notes ul{padding-left:18px;margin:8px 0}.notes li{margin-bottom:7px}
+@media(max-width:760px){.two,.three{grid-template-columns:1fr}.phone{width:100%}}
+</style>
+</head>
+<body><main>
+<h1>Happy Hours wireframes</h1>
+<p class="lead">For the building agent, with <a href="03-handoff-for-the-building-agent.md">the handoff</a>. These show content, order and behaviour. For the finished look, follow the built screens in AIAstra_WEB. Values show the form only; they are not a reading.</p>
+<nav aria-label="Screens"><a href="#s1">1 Place</a><a href="#s2">2 Aaj</a><a href="#s3">3 Panchang</a><a href="#s4">4 Muhurta</a><a href="#s5">5 Masa</a><a href="#s6">6 Bhava</a><a href="#s7">7 Ask bar</a><a href="#s8">8 How did it go?</a><a href="#s9">9 Birth details</a><a href="#s10">10 AI answer</a><a href="#s11">11 Likely today</a></nav>
+
+<section class="s" id="s1"><div class="head"><h2>1. Where are you?</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="phone"><div class="bar">Happy Hour(s) (Panchang)</div><div class="body"><div class="big">Where are you?</div><p class="sm">A Panchang is true only for its own place. Sunrise there sets every muhurta.</p><p><span class="btn pri">Use my location</span></p><p class="sm">We keep it to about 10 km, never your address.</p><div class="box sm">Or find a city</div><div class="box">San Jose</div><div class="box">Pune</div><div class="li"><span>Clock</span><span>12 hour / 24 hour</span></div><div class="li"><span>Months end at</span><span>Purnima / Amavasya</span></div></div></div>
+<div class="notes"><ul><li>Opens by itself until a place is set. No times are shown before that.</li><li>Location refused: say so, and point to the cities.</li><li>Later visits check the phone again without asking, if it is already allowed.</li><li>Clock and month choices appear once a place is set.</li></ul></div></div></section>
+
+<section class="s" id="s2"><div class="head"><h2>2. Aaj (Today)</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="phone"><div class="bar"><span>Happy Hour(s) (Panchang)</span><span>Settings</span></div><div class="tabs"><b>Aaj</b><span>Panchang</span><span>Muhurta</span><span>Masa</span></div><div class="body"><p class="sm">Previous day | Next day</p><div class="box"><span class="sm">Sunday, December 27, 2026</span><div class="big">Ravivara · Krishna Panchami · Pausha</div><span class="sm">Vikram Samvat 2083 · Shaka Samvat 1948</span><p class="rule">Begin in Abhijit Muhurta, 11:50 am to 12:08 pm. Rahu Kaal is to be avoided absolutely.</p><u>The five limbs and what they signify</u></div><div class="box"><b>Daily Timings</b><div class="li"><span class="g">Abhijit Muhurta<br><span class="sm">The 8th of the 15 day muhurtas</span></span><span class="t">11:50 – 12:28</span></div><div class="li"><span class="r">Rahu Kaal<br><span class="sm">Begin nothing</span></span><span class="t">3:45 – 4:57</span></div></div></div><div class="ask"><div class="in"><div>Ask: may I sign at 3 pm?</div><span class="btn pri">Mic</span></div></div></div>
+<div class="desk"><div class="tabs"><b>Aaj</b><span>Panchang</span><span>Muhurta</span><span>Masa</span><span>Bhava</span><span>Sankalpa</span></div><div class="body two"><div><div class="box"><div class="big">Hindu date</div><p class="rule">One ruling for the day</p><span class="sm">Note on Surya's month, when custom gives it a rule</span></div><div class="box"><b>Daily Timings</b><div class="li"><span class="g">Brahma Muhurta</span><span class="t">time</span></div><div class="li"><span class="g">Abhijit Muhurta</span><span class="t">time</span></div><div class="li"><span class="r">Rahu Kaal</span><span class="t">time</span></div><div class="li"><span class="r">Yamaganda</span><span class="t">time</span></div><div class="li"><span class="r">Gulika Kaal</span><span class="t">time</span></div><div class="li"><span class="sm">then the rest, by time</span></div></div></div><div><div class="box"><span class="sm">Running now</span><div class="big">Amrit Choghadiya</div>Until 12:08 pm</div><div class="box"><b>For you</b><p class="sm">Rashi, birth star, Lagna, Surya Rashi</p><p class="g">Chandra Bala</p><p class="g">Tara Bala</p><span class="sm">House from Lagna, Chandra and Surya</span></div><div class="box"><b>Times to begin</b><br><span class="sm">or "None that are clear. What is already under way continues."</span></div></div></div><div class="ask"><div class="in"><div>Ask</div><span class="btn pri">Mic</span><span class="btn">Voice</span></div></div></div></div>
+<ul><li>A favourable time held back by a higher rule stays listed, with the reason: "Held back by Bhadra".</li><li>Before sunrise the page still shows the previous Hindu day.</li></ul></section>
+
+<section class="s" id="s3"><div class="head"><h2>3. Panchang, the five limbs</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="desk"><div class="body"><div class="box"><div class="big">Hindu date</div><p class="rule">The day's ruling</p></div><div class="three"><div class="box"><span class="sm">Tithi · lunar day</span><div class="big">Panchami</div>Until 1:29 am the next day<p class="sm">Paksha, class, deity</p><b class="g">Favours</b> …</div><div class="box"><span class="sm">Nakshatra</span><div class="big">Magha</div>Until 3:03 am<p class="sm">Deity, lord, gana, class</p><b class="r">Forbids</b> …</div><div class="box"><span class="sm">Yoga</span><div class="big">Vishkambha</div>Until 7:23 am, then Priti<p class="sm">Nature</p><b class="r">Forbids</b> …</div><div class="box">Karana</div><div class="box">Vara</div><div class="box"><b>The day's reckoning</b><p class="sm">Rashis, months, samvats, Sun, Moon, Disha Shool</p></div></div></div></div>
+<div class="notes"><ul><li>One card on a phone row, three on a desktop.</li><li>Every card names its source.</li><li>A card never gives a verdict on the day; only the ruling does.</li></ul></div></div></section>
+
+<section class="s" id="s4"><div class="head"><h2>4. Muhurta</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="desk"><div class="body"><div class="chips"><span><b>Choghadiya</b></span><span>Hora</span><span>Muhurta</span></div><div class="two" style="grid-template-columns:1fr 1fr"><div class="box"><b>Day</b><div class="li"><span class="r">Udveg</span><span class="t">7:21 – 8:33</span></div><div class="li"><span class="g">Labh, <b>now</b></span><span class="t">9:45 – 10:57</span></div><div class="li"><span class="r">Udveg<br><span class="sm">Meets Rahu Kaal: begin nothing in that part</span></span><span class="t">3:45 – 4:57</span></div></div><div class="box"><b>Night</b><div class="li"><span class="g">Shubh</span><span class="t">4:57 – 6:45</span></div></div></div></div></div>
+<div class="notes"><ul><li>16 choghadiya, 24 horas, 30 muhurtas.</li><li>Any part that meets Rahu Kaal is marked red, whatever its own nature.</li></ul></div></div></section>
+
+<section class="s" id="s5"><div class="head"><h2>5. Masa, thirty days</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="desk"><div class="body"><div class="li"><span class="big">Thirty days ahead</span><span>[ ] Only days with a time to begin</span></div><div class="box"><div class="li"><span><b>Today</b> · Krishna Panchami · Magha</span><span class="g">Begin in Abhijit Muhurta…</span><span class="t">Rahu Kaal 3:45 – 4:57</span></div><div class="li"><span><b>Thu, Jan 7</b> · Amavasya</span><span class="r">No auspicious beginnings on Amavasya.</span><span class="t">Rahu Kaal</span></div><div class="li"><span><b>Thu, Jan 21</b> · Chaturdashi, then Purnima</span><span class="r">Begin nothing while Bhadra runs.</span><span class="t">Rahu Kaal</span></div></div></div></div>
+<div class="notes"><ul><li>Loads ten days at a time; earlier rows stay usable.</li><li>A line under each ruling gives the person's Chandra and Tara.</li><li>A tithi that begins and ends between two sunrises is named on the day that holds it.</li><li>Tap a row to open that day in Aaj.</li></ul></div></div></section>
+
+<section class="s" id="s6"><div class="head"><h2>6. Bhava, the twelve houses</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="desk"><div class="body three"><div class="box"><span class="sm">House 1</span><br><b>Self and body</b><br><span class="sm">Shani in Meena</span><div class="chips"><span><b>Wed, Jan 13</b></span><span>Thu, Jan 14</span></div></div><div class="box"><span class="sm">House 2</span><br><b>Wealth and family</b><div class="chips"><span><b>Fri, Jan 15</b></span></div></div><div class="box"><span class="sm">House 10</span><br><b>Karma and career</b><div class="chips"><span>Mon, Jan 4</span></div></div></div></div>
+<div class="notes"><ul><li>Dates are the days Chandra passes through the house.</li><li>Bold dates hold a clear time to begin.</li><li>Slower grahas are named in the house they occupy.</li></ul></div></div></section>
+
+<section class="s" id="s7"><div class="head"><h2>7. Ask bar and its states</h2><span class="tag built">Built</span></div>
+<div class="row"><div class="notes"><div class="ask box"><b class="sm">At rest</b><div class="chips"><span>When is Rahu Kaal?</span><span>Is now a good time?</span></div><div class="in"><div>Ask: may I sign at 3 pm?</div><span class="btn pri">Mic</span><span class="btn">Voice on</span></div><span class="sm">Before first use: the browser may send audio to its maker.</span></div><div class="ask box"><b class="sm">Listening</b><div class="in"><div>may I sign at…</div><span class="btn">Stop</span></div></div></div><div class="notes"><div class="ask box"><b class="sm">Answered</b><p>No. 8:20 am tomorrow falls in Rahu Kaal. Begin nothing in it; it ends at 9:46 am.</p><div class="in"><div>Ask</div><span class="btn pri">Mic</span></div></div><div class="ask box"><b class="sm">Asking back</b><p>What do you wish to begin?</p><div class="chips"><span>Sign an agreement</span><span>Buy something</span><span>Travel</span></div></div></div>
+<div class="notes"><ul><li>Sends itself when the person stops speaking.</li><li>Speaks only to someone who spoke. Listens again after its own question.</li><li>Moves the screen to the day it is about.</li><li>No microphone: the button is absent and typing remains.</li><li>Failure: "That did not go through. Please ask again."</li></ul></div></div></section>
+
+<section class="s" id="s8"><div class="head"><h2>8. How did it go?</h2><span class="tag todo">To build, WP1.4</span></div>
+<div class="row"><div class="notes"><div class="box"><b class="sm">After an answer that gives a time</b><p>Begin at 11:50 am, in Abhijit Muhurta.</p><span class="btn">Remember this</span></div><div class="box"><b class="sm">On Aaj, once, after it has passed</b><p>On Sunday you signed an agreement in Abhijit Muhurta. How did it go?</p><div class="chips"><span>Well</span><span>Not as hoped</span><span>I did not do it</span><span>Do not ask</span></div></div></div>
+<div class="notes"><ul><li>Nothing is remembered without the tap.</li><li>Asked once per act, on the next visit after its time. Never as a pop-up.</li><li>"Do not ask" ends all such questions.</li><li>Never claim success from these answers on screen.</li></ul></div></div></section>
+
+<section class="s" id="s9"><div class="head"><h2>9. Birth details missing or uncertain</h2><span class="tag built">Missing: built</span><span class="tag todo">Uncertain: to build, WP1.3</span></div>
+<div class="row"><div class="notes"><div class="box"><b>For you</b><p>With your birth details, each day is read from your Rashi, your birth star, your Lagna and your Surya Rashi.</p><span class="btn">Add birth details</span></div></div><div class="notes"><div class="box"><b>For you</b><p class="sm">Rashi, birth star, Surya Rashi</p><p class="g">Chandra Bala</p><p class="g">Tara Bala</p><p>Your birth time is not certain, so your Lagna and houses are not shown.</p><span class="btn">Set birth time</span></div></div>
+<div class="notes"><ul><li>If the Moon changed sign or star on the birth date, withhold Rashi or star too.</li><li>Bhava then explains why it is empty.</li><li>The general Panchang is always complete.</li></ul></div></div></section>
+
+<section class="s" id="s10"><div class="head"><h2>10. The AI's answer with one card</h2><span class="tag todo">To build, WP3</span></div>
+<div class="row"><div class="phone"><div class="bar">Happy Hour(s) (Panchang)</div><div class="body"><p class="sm">You: I have the lease and the car this week, which first?</p><p>Sign the lease on Sunday, in Abhijit Muhurta. Leave the car for Friday; Chandra is 8th from your Rashi until Thursday.</p><div class="box"><b>Your two beginnings</b><div class="li"><span class="g">Lease · Sunday</span><span class="t">11:50 – 12:08</span></div><div class="li"><span class="g">Car · Friday</span><span class="t">time</span></div><div class="li"><span class="r">Rahu Kaal, Sunday</span><span class="t">3:45 – 4:57</span></div></div><u>Why</u></div><div class="ask"><div class="in"><div>Ask</div><span class="btn pri">Mic</span></div></div></div>
+<div class="notes"><ul><li>The answer comes first, then one card, then nothing else.</li><li>Card kinds: a timing, a limb, a day, or up to five days.</li><li>Every time comes from a tool result. A reply that fails the check is replaced by the rule-based answer.</li><li>"Why" lists the rules applied, by name.</li><li>While waiting: "Consulting the Panchang…" At 10 s, give the rule-based answer.</li><li>If it uses a monthly question, say so before the first one.</li></ul></div></div></section>
+
+<section class="s" id="s11"><div class="head"><h2>11. Likely on your mind today</h2><span class="tag todo">To build, WP4</span></div>
+<div class="row"><div class="phone"><div class="bar">Happy Hour(s) (Panchang)</div><div class="tabs"><b>Aaj</b><span>Panchang</span><span>Muhurta</span></div><div class="body"><div class="box"><div class="big">Hindu date</div><p class="rule">The day's ruling</p></div><div class="box"><b>Likely on your mind today</b><div class="li"><span><b>Your interview, 3 pm</b><br><span class="sm">You planned this</span><br><span class="g">Clear at 3:00</span><br><span class="r">Rahu Kaal from 3:45</span></span><span>Not this</span></div><div class="li"><span><b>Sending applications</b><br><span class="sm">You are looking for work</span><br><span class="g">Labh, 9:45 – 10:57</span></span><span>Not this</span></div></div></div></div>
+<div class="phone" style="min-height:300px"><div class="bar">With no known facts</div><div class="body"><div class="box"><b>What are you beginning this week?</b><div class="chips"><span>Work</span><span>A purchase</span><span>A journey</span><span>Study</span><span>Nothing new</span></div></div></div></div>
+<div class="notes"><ul><li>Sits below the ruling and above Daily Timings.</li><li>Three at most, each with the fact that put it there.</li><li>Never infer health, money trouble or relationships.</li><li>"Not this" removes that act for good.</li><li>On a day closed to beginnings, say so once; list what suits the day instead, such as worship or finishing work.</li></ul></div></div></section>
+</main></body></html>
