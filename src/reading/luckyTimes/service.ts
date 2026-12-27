@@ -13,6 +13,9 @@ import type { PrismaClient } from '@prisma/client';
 import { getLuckyHorizonDays, getLuckyRangeAheadDays } from '../../config/env.js';
 import { withAgentRun } from '../../agents/registry.js';
 import { DAY_TABLE_PLACES, REFERENCE_PLACE_KEYS, geoPlaceKey, placeByKey, dayTablePlaceKey, resolvePlacePreset, standardOffsetHours } from './places.js';
+import { roundPlace } from '../chartData/place.js';
+import { stripPersonalPanchang } from '../panchang/store.js';
+import { placeKey as coordsPlaceKey } from '../transits/ephemerisCache.js';
 import { scenarioById, scenarioCatalog, SCENARIOS } from './scenarios.js';
 import { avoidBands, dayLimbs, localMinutes, nowState, scenarioDay, toMin, type ChartMarks, type DayLimb, type DayRow, type FunctionalNature, type NatalSigns, type PersonalDay, type Window } from './windows.js';
 import type { BirthTimeCertainty } from '../happyHours/types.js';
@@ -173,6 +176,79 @@ export function sanitizePersonalDay(
   };
 }
 
+/** Defensive person-field strip before writing any shared Panchang row into `day_tables`. */
+export function stripPersonalFromDayRow<T>(day: T): T {
+  return stripPersonalPanchang(day);
+}
+
+/**
+ * Shared day Panchang lookup/store keyed strictly by `(place_key, date, ayanamsa)` — never by user or kundli.
+ * Used for arbitrary `(lat, lon, tz, date)` queries (such as unknown-birth-time Moon boundary checks) so
+ * every universal Panchang day is cached once per `(lat/lon, date)` and shared across all users.
+ */
+export async function getOrFetchDayPanchang(
+  deps: Pick<LuckyDeps, 'prisma' | 'engine'>,
+  args: { date: string; lat: number; lon: number; tz: number; tzName?: string | null; placeName?: string | null },
+): Promise<DayRow | null> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) return null;
+  if (!Number.isFinite(args.lat) || !Number.isFinite(args.lon) || !Number.isFinite(args.tz)) return null;
+  const r = roundPlace({ lat: args.lat, lon: args.lon, tz: args.tz });
+  const key = coordsPlaceKey(r);
+  const dateObj = new Date(`${args.date}T00:00:00Z`);
+
+  const existing = await deps.prisma.dayTable
+    ?.findMany?.({
+      where: { place_key: key, ayanamsa: 'LAHIRI', date: { gte: dateObj, lte: dateObj } },
+      orderBy: { date: 'asc' },
+    })
+    .catch(() => []);
+  const hit = existing?.find((row) => row.date.toISOString().slice(0, 10) === args.date);
+  if (hit?.payload) return hit.payload as unknown as DayRow;
+
+  if (!deps.engine) return null;
+  const raw = (await deps.engine('muhurta', {
+    lat: r.lat,
+    lon: r.lon,
+    tz: r.tz,
+    params: { from: args.date, to: args.date, ...(args.tzName ? { tz_name: args.tzName } : {}) },
+  })) as { days?: DayRow[]; data?: { days?: DayRow[] } } | null;
+  const day = raw?.days?.[0] ?? raw?.data?.days?.[0];
+  if (!day) return null;
+
+  const clean = stripPersonalFromDayRow(JSON.parse(JSON.stringify(day)) as DayRow);
+  const source_hash = createHash('sha256').update(JSON.stringify(clean)).digest('hex');
+  const rawOffset = (clean as unknown as { utc_offset_hours?: unknown }).utc_offset_hours;
+  const offset = typeof rawOffset === 'number' ? rawOffset : r.tz;
+  const version = (await deps.prisma.chartDataType?.findUnique?.({ where: { id: 'muhurta' }, select: { calc_version: true } }).catch(() => null))?.calc_version ?? null;
+
+  await deps.prisma.dayTable
+    ?.upsert?.({
+      where: { place_key_date_ayanamsa: { place_key: key, date: dateObj, ayanamsa: 'LAHIRI' } },
+      create: {
+        place_key: key,
+        place_name: args.placeName ?? null,
+        lat: r.lat,
+        lon: r.lon,
+        tz_name: args.tzName ?? `UTC${r.tz >= 0 ? '+' : ''}${r.tz}`,
+        date: dateObj,
+        utc_offset_hours: offset,
+        calc_version: version,
+        source_hash,
+        payload: clean as unknown as object,
+      },
+      update: {
+        utc_offset_hours: offset,
+        calc_version: version,
+        source_hash,
+        payload: clean as unknown as object,
+        fetched_at: new Date(),
+      },
+    })
+    .catch(() => undefined);
+
+  return clean;
+}
+
 export async function resolveMoonBoundary(
   deps: LuckyDeps,
   userId: string,
@@ -192,11 +268,7 @@ export async function resolveMoonBoundary(
       const lon = typeof f?.natal_lon === 'number' ? f.natal_lon : null;
       const tz = typeof f?.natal_tz === 'number' ? f.natal_tz : null;
       if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob) && lat !== null && lon !== null && tz !== null) {
-        const raw = (await deps.engine('muhurta', { lat, lon, tz, params: { from: dob, to: dob } })) as {
-          days?: DayRow[];
-          data?: { days?: DayRow[] };
-        } | null;
-        const day = raw?.days?.[0] ?? raw?.data?.days?.[0];
+        const day = await getOrFetchDayPanchang(deps, { date: dob, lat, lon, tz });
         if (day) {
           const overlaps = (s: { start_hours?: number; end_hours?: number }) =>
             (typeof s.end_hours === 'number' ? s.end_hours : 24) > 0 &&
@@ -344,7 +416,8 @@ export async function pullDayTables(deps: LuckyDeps, userId: string | null, pres
       charts.push({ type: 'muhurta', variant: m.slice(0, 7), calc_version: version });
       for (const day of days) {
         if (typeof day.date !== 'string') continue;
-        const payload = JSON.parse(JSON.stringify(day)) as object;
+        // Defensive strip: `day_tables` is shared strictly by (place_key, date, ayanamsa) and never stores person/natal fields
+        const payload = stripPersonalFromDayRow(JSON.parse(JSON.stringify(day)) as object);
         const source_hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
         const rawOffset = (day as unknown as { utc_offset_hours?: unknown }).utc_offset_hours;
         const offset = typeof rawOffset === 'number' ? rawOffset : standardOffsetHours(place.tzName);

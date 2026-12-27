@@ -17,6 +17,7 @@ import { roundPlace, type AtPlace } from './place.js';
 import { isMissingTable, radhaLocalToDate, type KundliRequest } from './store.js';
 import { defaultPlaceFetcher, factorsField, natalFields, transitAt, type PlaceFetcher, type VargaFactors } from './transit.js';
 import { sealParam } from '../../lib/pii/rawSql.js';
+import { cachePanchangFromPayload, getOrFetchPanchangInstant, type PanchangInstantRepo } from '../panchang/store.js';
 
 export type PlaceSource = 'current' | 'birth';
 
@@ -74,6 +75,8 @@ export interface PrashnaCast {
 
 export interface CastPrashnaDeps {
   repo?: PrashnaRepo;
+  /** Shared moment-level Panchang cache keyed strictly by (place_key, at_utc, source_type, ayanamsa). */
+  panchangRepo?: PanchangInstantRepo;
   fetcher?: PlaceFetcher;
   now?: () => number;
 }
@@ -136,9 +139,44 @@ export async function castPrashna(input: CastPrashnaInput, deps: CastPrashnaDeps
     ...(factors !== undefined ? { divisional_chart_factors: factors } : {}),
     ...(input.withNatal && birth ? natalFields(birth.req) : {}),
   };
-  const payload = await (deps.fetcher ?? defaultPlaceFetcher)('prashna', fields);
-
   const askedAt = askedAtOf(at, place?.tz ?? null);
+  const fetcher = deps.fetcher ?? defaultPlaceFetcher;
+
+  // Shared moment Panchang lookup/store keyed strictly by (place_key, at_utc, source_type, ayanamsa) — never by person.
+  let payload: unknown;
+  if (!input.withNatal && place && factors === undefined) {
+    const cached = await getOrFetchPanchangInstant(
+      {
+        at: askedAt,
+        place,
+        sourceType: 'prashna',
+        fetch: () => fetcher('prashna', fields),
+      },
+      deps.panchangRepo ? { repo: deps.panchangRepo } : {},
+    );
+    payload = cached.payload;
+  } else {
+    payload = await fetcher('prashna', fields);
+    // Even when `withNatal` was requested, persist the stripped person-free Panchang block into shared `panchang_instants`.
+    if (place && payload && typeof payload === 'object') {
+      const pObj = payload as { panchanga?: unknown; at_local?: unknown; calc_version?: unknown; meta?: unknown };
+      if (pObj.panchanga && typeof pObj.panchanga === 'object') {
+        await cachePanchangFromPayload(
+          askedAt,
+          place,
+          {
+            panchanga: pObj.panchanga,
+            ...(pObj.at_local !== undefined ? { at_local: pObj.at_local } : {}),
+            ...(pObj.calc_version !== undefined ? { calc_version: pObj.calc_version } : {}),
+            ...(pObj.meta !== undefined ? { meta: pObj.meta } : {}),
+          },
+          'panchanga',
+          deps.panchangRepo ? { repo: deps.panchangRepo } : {},
+        );
+      }
+    }
+  }
+
   const placeResolved = placeNameOf(payload) ?? (placeSource === 'birth' ? (birth!.placeResolved ?? birth!.req.params.place) : null);
   let castId: string | null = null;
   try {
