@@ -27,25 +27,23 @@ Enhanced WP1 ships a **3-tier hybrid architecture** (`HAPPY_HOURS_AI=0` and `HAP
 
 ## 3. Staged Rollout & Rollback Plan
 
-### Stage 2.1 — Engine Release (`AIAstra_Radha` `v1.5.0`)
-- **Action:** Merge `AIAstra_Radha` `develop` -> `main`, create annotated tag `v1.5.0` on `main`, triggering `aiastra-pyjhora` Lambda deployment (`AGENTS.md`).
+### Stage 2.1 — Engine Release (`AIAstra_Radha` `v1.5.0`) — **LIVE**
+- **Deployed:** Merged `a09fafd` into `main` (`fb1062f42`), tagged `v1.5.0`, GitHub Actions run `52045209137` (`Deploy Lambda (OIDC)`) succeeded (`aiastra-pyjhora` live).
 - **Verification Gate:** Smoke test `muhurta` (`calc_version = 5`) and `daily_grade` (`calc_version = 4`) on the live `aiastra-pyjhora` Lambda for San Jose (`2027-01-07`, `2027-01-21`) and Pune (`2027-01-19`, `2027-01-22`) confirming `skipped_tithi`, `bhadra[]`, `calendar{}`, `moonrise: null` on no-moonrise dates, and `house_from_sun`.
 - **Rollback:** Re-point the `aiastra-pyjhora` Lambda alias to `v1.4.5`.
 
-### Stage 2.2 — Server Migration, Deploy & Day-Table Re-Pull (`AIAstra_Server`)
-- **Action:**
-  1. Apply additive migration `20261227100000_birth_time_certainty` via `npx.cmd prisma migrate deploy` and verify with `npx.cmd prisma migrate status`.
-  2. Confirm Lambda env vars: `HAPPY_HOURS_AI=0`, `HAPPY_HOURS_CHANDRASHTAMA_MODE=strict`, `HAPPY_HOURS_SLOW_DAY_PROGRESS_MS=5000`, `READING_CACHE_RECYCLE_MINUTES=45`.
-  3. Push `develop`, merge `develop` `--no-ff` into `release-candidate-staging`, and push `release-candidate-staging` (as `sachinm`) to deploy `aiastra-server-api` via `.github/workflows/deploy-api-lambda.yml`.
-  4. Re-pull stored `day_tables` rows to `muhurta` `calc_version = 5` using `scripts/pull-day-tables.ts` across active reference places (`newyork`, `chicago`, `denver`, `sanjose`, `pune`).
-- **Verification Gate:**
-  - Verify `day_tables` rows carry `calc_version = 5` (and confirm `rowsFor()` auto-refreshes any remaining `v1.4.5` geo-place rows on read).
-  - Verify existing web client continues working cleanly against new `aiastra-server-api`.
-  - Verify `0` 5xx or Prisma errors in `app_error_events` and `aiadastra_admin` (`Usage › Errors`).
+### Stage 2.2 — Server Migration, Deploy & Day-Table Re-Pull (`AIAstra_Server`) — **API & MIGRATION LIVE; CATALOG SYNC & RE-PULL PENDING**
+- **Completed:**
+  1. Applied additive migration `20261227100000_birth_time_certainty` via `npx.cmd prisma migrate deploy` (`Database schema is up to date!`, verified `auth.birth_time_certainty DEFAULT 'exact'`).
+  2. Deployed `develop` (`0b6fa87bd`) → `release-candidate-staging` (`91f284f8b`) via GitHub Actions run `52048799701` (`aiastra-server-api` live; `HAPPY_HOURS_AI=0`, `0` server/Prisma errors in `app_error_events`).
+  3. Added per-user `feature.happy_hours.ai` override (`src/boards/features.ts`, `resolveHappyHoursAiAccess` in `copilot.ts`, wired into `ask.ts` and `/api/lucky/setup`), summed multi-round token telemetry in `copilot.ts`, and fixed `scripts/pull-day-tables.ts` (`--calc-version 5` / `--force`) so stale `calc_version = '4'` rows are never skipped.
+- **Remaining before Stage 2.4:**
+  1. Sync `chart_data_types` (`npm run chart-catalog:sync` with valid AWS creds or Admin sync) so `muhurta` moves `4 → 5` and `daily_grade` moves `3 → 4` (required before `rowsFor()` auto-refreshes stale `day_tables`).
+  2. Run `npx tsx scripts/pull-day-tables.ts --place all --from 2026-12-01 --to 2027-02-28 --calc-version 5` to upgrade stored `day_tables` rows (currently 605 rows at `calc_version = 4`).
 - **Rollback:** Re-deploy the previous `aiastra-server-api` Lambda version. The additive `auth.birth_time_certainty` column (`DEFAULT 'exact'`) does not break prior builds.
 
-### Stage 2.3 — Web Release & Live Cross-Device Check (`AIAstra_WEB`)
-- **Action:** Push `develop` -> merge `--no-ff` into `release-candidate-staging` -> push `release-candidate-staging` to trigger `.github/workflows/deploy-staging-amplify.yml` (`d20sdo476h9w6c`).
+### Stage 2.3 — Web Release & Live Cross-Device Check (`AIAstra_WEB`) — **LIVE ON AMPLIFY STAGING**
+- **Deployed:** Merged `develop` (`a08e5b256`) → `release-candidate-staging` (`908ef8f02`), GitHub Actions run `52049772147` (`Deploy web to Amplify (staging)`, app `d20sdo476h9w6c`) succeeded.
 - **Verification Gate:**
   - Verify Aaj, Panchang, Muhurta, Masa, Bhava, `location-pill`, `"Manage plans"` Sankalpa drawer, `AlmanacBand`, `ForYourDayCard` (Wireframe 11), `FollowUpCard` (Wireframe 8), Wireframe 9 uncertain birth-time UI, slim `AskBar`, and Tier 1 `AnswerSheet` (`ask-reply`) on staging.
   - Verify `> 5 s` slow-city progress message on a fresh uncached city (`WP1.5`).
@@ -53,14 +51,18 @@ Enhanced WP1 ships a **3-tier hybrid architecture** (`HAPPY_HOURS_AI=0` and `HAP
   - Confirm **0 paid LLM calls** logged on full browsing + Tier 1 questions.
 - **Rollback:** Instant Amplify rollback to the previous staging build in `d20sdo476h9w6c`.
 
-### Stage 2.4 — Controlled Paid AI Canary (`< $0.15`, Staff-Only)
+### Stage 2.4 — Controlled Paid AI Canary (`< $0.15`, Staff-Only) — **HARNESS READY; AWAITING SACHIN'S EXPLICIT "YES"**
 - **Prerequisite:** Explicit "yes" from Sachin naming provider key (`gemini-2.5-flash` via `modelFor('fast')` / `HAPPY_HOURS_AI_MODEL`), query cap (**20 live Tier 2 queries**), and spend cap (`< $0.15` total estimated; `READING_SPEND_CAP_USD = $0.45` per-call guard).
-- **Action:** Keep global `HAPPY_HOURS_AI=0`; enable `HAPPY_HOURS_AI=1` strictly for Sachin's staff account via `user_feature_overrides`. Execute 20 diverse compound/multi-day/conditional Muhurta questions (including fixed-time checks on Bhadra/Chandrashtama days, multi-act week searches, and quota confirmation flow).
+- **Action (after "yes"):**
+  1. Keep global `HAPPY_HOURS_AI=0`; enable `feature.happy_hours.ai` strictly for Sachin's staff account:
+     `npx tsx scripts/happy-hours-wp2-canary.ts --enable-staff-override --user-id=<staffUserId> --set-by=sachin --reason="WP2 Stage 2.4 canary"`
+  2. Run the 20-query capped canary & gate evaluator:
+     `npx tsx scripts/happy-hours-wp2-canary.ts --live --confirm-spend-cap-usd=0.15 --user-id=<staffUserId> --out docs/happy-hours/06-wp2-canary-report.md`
 - **Verification Gate:**
   - Median latency `<= 4 s`, p99 `< 10 s` (`HAPPY_HOURS_AI_TIMEOUT_MS=10000`).
   - Prefix cache hit share `> 70%` on follow-up questions in `aiadastra_admin` (`Usage` / `Agents`), with `llm_cache_entries` recycled cleanly after 45 minutes (`READING_CACHE_RECYCLE_MINUTES=45`).
   - Exact USD spend `< $0.15` across 20 queries; **0** Rahu Kaal or restraint violations; **0** leaked engine names (`Radha`, `pyjhora`, `jhora`).
-- **Rollback:** Disable the staff `user_feature_overrides` entry immediately (queries transparently fall back to Tier 1 deterministic answers).
+- **Rollback:** `npx tsx scripts/happy-hours-wp2-canary.ts --disable-staff-override --user-id=<staffUserId> --set-by=sachin --reason="WP2 Stage 2.4 rollback"` (queries transparently fall back to Tier 1 deterministic answers).
 
 ### Stage 2.5 — Beta Cohort & GA Rollout
 - **Action:** Expand `HAPPY_HOURS_AI=1` to beta cohort accounts -> full GA after canary sign-off.
