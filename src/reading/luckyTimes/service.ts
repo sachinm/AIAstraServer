@@ -15,6 +15,7 @@ import { withAgentRun } from '../../agents/registry.js';
 import { DAY_TABLE_PLACES, REFERENCE_PLACE_KEYS, geoPlaceKey, placeByKey, dayTablePlaceKey, resolvePlacePreset, standardOffsetHours } from './places.js';
 import { scenarioById, scenarioCatalog, SCENARIOS } from './scenarios.js';
 import { avoidBands, dayLimbs, localMinutes, nowState, scenarioDay, toMin, type ChartMarks, type DayLimb, type DayRow, type FunctionalNature, type NatalSigns, type PersonalDay, type Window } from './windows.js';
+import type { BirthTimeCertainty } from '../happyHours/types.js';
 
 export const RANGE_BACK_DAYS = 7;
 export const RANGE_AHEAD_DAYS = 14;
@@ -50,7 +51,166 @@ export interface LuckyDeps {
    * The running dasha lords for this chart at `asOf` (read from `kundli_activation`, doc 53 §4.6).
    */
   runningDashaLordsOf?: ((kundliId: string, asOf?: string) => Promise<readonly string[] | null>) | null;
+  /**
+   * Checks whether Chandra changed sign or nakshatra on the user's birth date (WP1.3, when birth time is unknown).
+   */
+  moonBoundaryFor?: ((userId: string) => Promise<MoonBoundary | null>) | null;
   now?: () => Date;
+}
+
+export interface MoonBoundary {
+  signUncertain: boolean;
+  starUncertain: boolean;
+}
+
+function normalizeCertaintyValue(raw: unknown): BirthTimeCertainty | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim().toLowerCase();
+  if (v === 'exact' || v === 'approximate' || v === 'unknown') return v;
+  return null;
+}
+
+/**
+ * Resolves the user's birth-time certainty conservatively from `auth.birth_time_certainty` and
+ * `person_facts['birth.time_certainty']` ('unknown' overrides 'approximate', both override 'exact').
+ */
+export async function resolveBirthCertainty(prisma: PrismaClient, userId: string): Promise<BirthTimeCertainty> {
+  const db = prisma as unknown as {
+    auth?: { findUnique?: (args: Record<string, unknown>) => Promise<{ birth_time_certainty?: unknown } | null> };
+    personFact?: {
+      findUnique?: (args: Record<string, unknown>) => Promise<{ value?: unknown } | null>;
+      findMany?: (args: Record<string, unknown>) => Promise<Array<{ key?: unknown; value?: unknown }>>;
+    };
+  };
+  const [authRow, factVal] = await Promise.all([
+    db.auth?.findUnique
+      ? db.auth.findUnique({ where: { id: userId }, select: { birth_time_certainty: true } }).catch(() => null)
+      : Promise.resolve(null),
+    (async (): Promise<unknown> => {
+      if (db.personFact?.findUnique) {
+        const row = await db.personFact
+          .findUnique({ where: { user_id_key: { user_id: userId, key: 'birth.time_certainty' } } })
+          .catch(() => null);
+        if (row) return row.value;
+      }
+      if (db.personFact?.findMany) {
+        const rows = await db.personFact.findMany({ where: { user_id: userId } }).catch(() => []);
+        return rows.find((r) => r?.key === 'birth.time_certainty')?.value ?? null;
+      }
+      return null;
+    })(),
+  ]);
+
+  const candidates = [
+    normalizeCertaintyValue(authRow?.birth_time_certainty),
+    normalizeCertaintyValue(factVal),
+  ].filter((v): v is BirthTimeCertainty => v !== null);
+
+  if (candidates.includes('unknown')) return 'unknown';
+  if (candidates.includes('approximate')) return 'approximate';
+  return 'exact';
+}
+
+export function certaintyNoteFor(certainty: BirthTimeCertainty, boundary?: MoonBoundary | null): string | null {
+  if (certainty === 'exact') return null;
+  if (certainty === 'approximate') {
+    return 'Your birth time is approximate, so your Lagna and houses are not shown.';
+  }
+  const base = 'Your birth time is not certain, so your Lagna and houses are not shown.';
+  if (boundary?.signUncertain && boundary?.starUncertain) {
+    return `${base} Chandra changed Rashi and Nakshatra on your birth date, so Rashi, Chandra Bala, birth star, and Tara are withheld.`;
+  }
+  if (boundary?.signUncertain) {
+    return `${base} Chandra changed Rashi on your birth date, so Rashi and Chandra Bala are withheld.`;
+  }
+  if (boundary?.starUncertain) {
+    return `${base} Chandra changed Nakshatra on your birth date, so your birth star and Tara are withheld.`;
+  }
+  return base;
+}
+
+/**
+ * Strips Lagna, Bhava houses, and uncertain Moon sign/star fields BEFORE `buildDay`, `getMonth`, `restraints`,
+ * `ruling`, `beginnings`, `tools`, or `timingPack` read them (WP1.3 invariant).
+ */
+export function sanitizePersonalDay(
+  p: PersonalDay | undefined,
+  certainty: BirthTimeCertainty,
+  boundary?: MoonBoundary | null,
+): PersonalDay | undefined {
+  if (!p || certainty === 'exact') return p;
+  const stripSign = certainty === 'unknown' && Boolean(boundary?.signUncertain);
+  const stripStar = certainty === 'unknown' && Boolean(boundary?.starUncertain);
+
+  const houses = p.houses
+    ? Object.fromEntries(
+        Object.entries(p.houses).map(([code, h]) => [
+          code,
+          {
+            ...h,
+            lagna: null as unknown as number,
+            ...(stripSign ? { moon: null as unknown as number } : {}),
+          },
+        ]),
+      )
+    : p.houses;
+
+  const natal = p.natal
+    ? {
+        ...p.natal,
+        lagna_sign_index: null as unknown as number,
+        ...(stripSign ? { moon_sign_index: null as unknown as number } : {}),
+        ...(stripStar ? { moon_star_number: null as unknown as number } : {}),
+      }
+    : p.natal;
+
+  return {
+    ...p,
+    tara: stripStar ? null : p.tara,
+    chandra_bala: stripSign ? null : p.chandra_bala,
+    houses,
+    natal,
+  };
+}
+
+export async function resolveMoonBoundary(
+  deps: LuckyDeps,
+  userId: string,
+  certainty: BirthTimeCertainty,
+): Promise<MoonBoundary | null> {
+  if (certainty !== 'unknown') return null;
+  if (deps.moonBoundaryFor === null) return null;
+  if (typeof deps.moonBoundaryFor === 'function') {
+    return deps.moonBoundaryFor(userId).catch(() => null);
+  }
+  if (deps.engine && deps.natalFor) {
+    try {
+      const natal = await deps.natalFor(userId).catch(() => null);
+      const f = natal?.fields;
+      const dob = typeof f?.natal_dob === 'string' ? f.natal_dob : null;
+      const lat = typeof f?.natal_lat === 'number' ? f.natal_lat : null;
+      const lon = typeof f?.natal_lon === 'number' ? f.natal_lon : null;
+      const tz = typeof f?.natal_tz === 'number' ? f.natal_tz : null;
+      if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob) && lat !== null && lon !== null && tz !== null) {
+        const raw = (await deps.engine('muhurta', { lat, lon, tz, params: { from: dob, to: dob } })) as {
+          days?: DayRow[];
+          data?: { days?: DayRow[] };
+        } | null;
+        const day = raw?.days?.[0] ?? raw?.data?.days?.[0];
+        if (day) {
+          const overlaps = (s: { start_hours?: number; end_hours?: number }) =>
+            (typeof s.end_hours === 'number' ? s.end_hours : 24) > 0 &&
+            (typeof s.start_hours === 'number' ? s.start_hours : 0) < 24;
+          const signs = new Set((day.moon_signs ?? []).filter(overlaps).map((s) => s.sign_index).filter((n) => typeof n === 'number'));
+          const stars = new Set((day.nakshatras ?? []).filter(overlaps).map((s) => s.number).filter((n): n is number => typeof n === 'number'));
+          return { signUncertain: signs.size > 1, starUncertain: stars.size > 1 };
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export const addDays = (iso: string, n: number): string => {
@@ -252,7 +412,14 @@ interface GradePayload {
 
 export type Natal = { kundliId: string; fields: Record<string, unknown> } | null;
 
-export async function personalDays(deps: LuckyDeps, userId: string, preset: string, dates: string[], natal: Natal): Promise<Map<string, PersonalDay>> {
+export async function personalDays(
+  deps: LuckyDeps,
+  userId: string,
+  preset: string,
+  dates: string[],
+  natal: Natal,
+  opts?: { certainty?: BirthTimeCertainty; moonBoundary?: MoonBoundary | null },
+): Promise<Map<string, PersonalDay>> {
   const out = new Map<string, PersonalDay>();
   const place = placeByKey(preset)!;
   const placeKey = dayTablePlaceKey(place);
@@ -291,6 +458,16 @@ export async function personalDays(deps: LuckyDeps, userId: string, preset: stri
     }
     const stored = row?.payload as { natal?: NatalSigns | null; days?: Array<PersonalDay & { date?: string }> } | null;
     for (const d of stored?.days ?? []) if (d.date) out.set(d.date, { tara: d.tara ?? null, chandra_bala: d.chandra_bala ?? null, houses: d.houses ?? null, natal: stored?.natal ?? null });
+  }
+  if (out.size > 0) {
+    const certainty = opts?.certainty ?? (await resolveBirthCertainty(deps.prisma, userId));
+    if (certainty !== 'exact') {
+      const boundary = opts?.moonBoundary !== undefined ? opts.moonBoundary : await resolveMoonBoundary(deps, userId, certainty);
+      for (const [d, p] of out.entries()) {
+        const clean = sanitizePersonalDay(p, certainty, boundary);
+        if (clean) out.set(d, clean);
+      }
+    }
   }
   return out;
 }

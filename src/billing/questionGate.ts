@@ -292,8 +292,11 @@ export class QuestionGate {
   }
 }
 
-export function questionGate(db: PrismaClient): QuestionGate {
-  return new QuestionGate(new PrismaPlanStore(db));
+export function questionGate(
+  db: PrismaClient,
+  opts?: { enabled?: boolean; now?: () => Date; env?: NodeJS.ProcessEnv },
+): QuestionGate {
+  return new QuestionGate(new PrismaPlanStore(db), opts);
 }
 
 /** The later parts a reading announced, from its `next` event. */

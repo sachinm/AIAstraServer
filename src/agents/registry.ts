@@ -6,7 +6,7 @@
  * Writing a run never breaks the request: a failed insert is logged once and swallowed.
  */
 import type { PrismaClient } from '@prisma/client';
-import { getSelfPersonalizerModel } from '../config/env.js';
+import { getHappyHoursAiModel, getSelfPersonalizerModel } from '../config/env.js';
 import { clarifyModelConfig } from '../reading/llm/bedrock.js';
 import { modelFor, PRICE_TABLE_VERSION, priceFor, usageCostUsd, type ModelRole } from '../reading/llm/models.js';
 import { techniqueById } from '../techniques/catalog.js';
@@ -116,6 +116,17 @@ export const AGENTS: AgentDef[] = [
     subModule: 'personal',
     engineType: 'muhurta',
     description: "Pulls the person's tara and chandra bala per day for a month (one engine call with natal fields)",
+  },
+  {
+    id: 'happy_hours.copilot',
+    title: 'Happy Hours Muhurta Copilot',
+    kind: 'llm',
+    module: 'lucky_times',
+    subModule: 'copilot',
+    role: 'fast',
+    provider: 'gemini',
+    currentModel: () => getHappyHoursAiModel() || modelFor('fast'),
+    description: 'Synthesizes compound and multi-day Muhurta replies over a PII-free PersonalTimingPack and deterministic tools.ts outputs, strictly gated by the Hard Temporal & Restraint Verifier',
   },
   {
     id: 'area.career_inputs',

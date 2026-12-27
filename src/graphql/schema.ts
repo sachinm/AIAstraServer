@@ -91,6 +91,8 @@ const typeDefs = /* GraphQL */ `
     city: String
     "Own profile only (me). en | hi"
     language: String
+    "Own profile only (me). exact | approximate | unknown"
+    birth_time_certainty: String!
     "Own profile only (me). Null while limits are off."
     plan: PlanStatus
   }
@@ -441,6 +443,8 @@ const typeDefs = /* GraphQL */ `
     city: String
     "en | hi"
     language: String
+    "exact | approximate | unknown"
+    birth_time_certainty: String
   }
 
   input StartSignupInput {
@@ -466,6 +470,8 @@ const typeDefs = /* GraphQL */ `
     referral_code: String
     "en | hi"
     language: String
+    "exact | approximate | unknown"
+    birth_time_certainty: String
   }
 
   input SignUpInput {
@@ -572,8 +578,9 @@ const resolvers = {
           country_code: true,
           city: true,
           language: true,
+          birth_time_certainty: true,
           locked_at: true,
-        },
+        } as unknown as Prisma.AuthSelect,
       });
       if (!user) return null;
       const locked = context.locked === true || Boolean(user.locked_at);
@@ -602,8 +609,8 @@ const resolvers = {
           user.profile_complete !== false && !gateState.queue_status ? 'in_progress' : gateState.queue_status
         ),
         chart,
-        ...ownProfileFields(user),
-        language: user.language ?? 'en',
+        ...ownProfileFields(user as unknown as Parameters<typeof ownProfileFields>[0]),
+        language: (user as { language?: string | null }).language ?? 'en',
         plan,
       };
     },

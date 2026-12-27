@@ -2,6 +2,7 @@
  * The rules of the day, in order (docs/happy-hours/02 §2). A lower rule never overrides a higher one, and nothing
  * overrides Rahu Kaal. Every span is the engine's; this file only orders them and cuts the favourable times by them.
  */
+import { getHappyHoursChandrashtamaMode } from '../../config/env.js';
 import { avoidBands, cut, rangeOf, unwrapParts, type DayRow, type PersonalDay } from './windows.js';
 import { karanaName, yogaName } from './scenarios.js';
 
@@ -19,18 +20,18 @@ export interface Restraint extends Span {
 }
 
 export const RESTRAINT: Record<RestraintKind, { order: Restraint['order']; name: string; line: string; source: string }> = {
-  rahu_kaal: { order: 1, name: 'Rahu Kaal', line: 'Begin nothing in Rahu Kaal.', source: 'Regional custom, kept across India' },
-  amavasya: { order: 2, name: 'Amavasya', line: 'No auspicious beginnings on Amavasya. It is kept for the ancestors, worship and charity.', source: 'Muhurta Chintamani, ch. 1' },
-  bhadra: { order: 3, name: 'Bhadra (Vishti Karana)', line: 'Begin nothing auspicious while Bhadra runs.', source: 'Muhurta Chintamani, ch. 1' },
-  yamaganda: { order: 3, name: 'Yamaganda', line: 'Begin nothing auspicious in Yamaganda.', source: 'Regional custom' },
-  gulika_kaal: { order: 3, name: 'Gulika Kaal', line: 'Begin nothing auspicious in Gulika Kaal.', source: 'Regional custom' },
-  dur_muhurta: { order: 3, name: 'Dur Muhurta', line: 'An adverse muhurta. Begin nothing auspicious in it.', source: 'Muhurta Chintamani, ch. 1' },
-  varjyam: { order: 3, name: 'Varjyam', line: 'The portion of the nakshatra to be left aside.', source: 'Muhurta Chintamani, ch. 1' },
-  rikta: { order: 4, name: 'Rikta Tithi', line: 'Rikta means empty. No auspicious beginnings on this tithi.', source: 'Muhurta Chintamani, ch. 1' },
-  vyatipata: { order: 4, name: 'Vyatipata Yoga', line: 'No auspicious beginnings while Vyatipata runs.', source: 'Muhurta Chintamani, ch. 1' },
-  vaidhriti: { order: 4, name: 'Vaidhriti Yoga', line: 'No auspicious beginnings while Vaidhriti runs.', source: 'Muhurta Chintamani, ch. 1' },
-  chandrashtama: { order: 5, name: 'Chandrashtama', line: 'Chandra is 8th from your Rashi. For you, not a day to begin.', source: 'Chandra Bala' },
-  adverse_tara: { order: 5, name: 'Adverse Tara', line: 'The day’s nakshatra is adverse to your birth star. For you, not a day to begin.', source: 'Tara Bala' },
+  rahu_kaal: { order: 1, name: 'Rahu Kaal', line: 'Begin nothing in Rahu Kaal.', source: 'Regional custom (by custom), kept across India' },
+  amavasya: { order: 2, name: 'Amavasya', line: 'No auspicious beginnings on Amavasya. It is kept for the ancestors, worship and charity.', source: 'Muhurta Chintamani, ch. 1, v. 34' },
+  bhadra: { order: 3, name: 'Bhadra (Vishti Karana)', line: 'Begin nothing auspicious while Bhadra runs.', source: 'Muhurta Chintamani, ch. 1, v. 34' },
+  yamaganda: { order: 3, name: 'Yamaganda', line: 'Begin nothing auspicious in Yamaganda.', source: 'Regional custom (by custom)' },
+  gulika_kaal: { order: 3, name: 'Gulika Kaal', line: 'Begin nothing auspicious in Gulika Kaal.', source: 'Regional custom (by custom)' },
+  dur_muhurta: { order: 3, name: 'Dur Muhurta', line: 'An adverse muhurta. Begin nothing auspicious in it.', source: 'Muhurta Chintamani, ch. 1 (Shubhashubha Prakarana; weekday exclusion table)' },
+  varjyam: { order: 3, name: 'Varjyam', line: 'The portion of the nakshatra to be left aside.', source: 'Muhurta Chintamani, ch. 1 (Tyajya ghatis; by custom in South & West India)' },
+  rikta: { order: 4, name: 'Rikta Tithi', line: 'Rikta means empty. No auspicious beginnings on this tithi.', source: 'Muhurta Chintamani, ch. 1, v. 4' },
+  vyatipata: { order: 4, name: 'Vyatipata Yoga', line: 'No auspicious beginnings while Vyatipata runs.', source: 'Muhurta Chintamani, ch. 1, vv. 34–35' },
+  vaidhriti: { order: 4, name: 'Vaidhriti Yoga', line: 'No auspicious beginnings while Vaidhriti runs.', source: 'Muhurta Chintamani, ch. 1, vv. 34–35' },
+  chandrashtama: { order: 5, name: 'Chandrashtama', line: 'Chandra is 8th from your Rashi. For you, not a day to begin.', source: 'B.V. Raman, Muhurta (Chandra Bala)' },
+  adverse_tara: { order: 5, name: 'Adverse Tara', line: 'The day’s nakshatra is adverse to your birth star. For you, not a day to begin.', source: 'B.V. Raman, Muhurta (Tara Bala)' },
 };
 
 const DAY = { from: 0, to: 2880 };
@@ -67,8 +68,9 @@ const BAND: Record<string, RestraintKind> = { rahu_kalam: 'rahu_kaal', yamaganda
 /** Everything that forbids beginning on this row, highest rule first. */
 export function restraints(row: DayRow, personal?: PersonalDay): Restraint[] {
   const out = [...avoidBands(row).map((b): Restraint => ({ kind: BAND[b.kind]!, order: RESTRAINT[BAND[b.kind]!].order, from: b.from, to: b.to })), ...dayRestraints(row)];
-  if (personal?.chandra_bala?.house_from_moon === 8) out.push({ kind: 'chandrashtama', order: 5, ...DAY });
-  if (personal?.tara?.good === false) out.push({ kind: 'adverse_tara', order: 5, ...DAY });
+  const strictPersonal = getHappyHoursChandrashtamaMode() === 'strict';
+  if (strictPersonal && personal?.chandra_bala?.house_from_moon === 8) out.push({ kind: 'chandrashtama', order: 5, ...DAY });
+  if (strictPersonal && personal?.tara?.good === false) out.push({ kind: 'adverse_tara', order: 5, ...DAY });
   return out.sort((a, b) => a.order - b.order || a.from - b.from);
 }
 
@@ -96,11 +98,32 @@ export function beginnings(row: DayRow, personal?: PersonalDay): Favour[] {
   return raw.flatMap((f) => cut(f, held).filter((p) => Math.floor(p.to) - Math.ceil(p.from) >= MIN).map((p) => ({ ...f, from: Math.ceil(p.from), to: Math.floor(p.to) })));
 }
 
+/** Constructive traditional note for days with no clear beginning (keeps Masa and Aaj honest without feeling punitive). */
+export function closedDayGuidance(by: RestraintKind | null): string {
+  switch (by) {
+    case 'amavasya':
+      return 'Suits remembrance of ancestors, charity, worship, and quiet reflection.';
+    case 'rikta':
+      return 'Suits clearing pending tasks, cleaning, and closing out unfinished work.';
+    case 'chandrashtama':
+    case 'adverse_tara':
+      return 'Suits continuing ongoing work, routine duties, study, and steady patience.';
+    case 'bhadra':
+    case 'vyatipata':
+    case 'vaidhriti':
+      return 'Suits routine work, worship, and preparation rather than launching something new.';
+    default:
+      return 'What is already under way continues; keep to routine work and preparation.';
+  }
+}
+
 export interface Ruling {
   verdict: 'begin' | 'after' | 'none';
   /** the highest rule that decided it, when one restrains the day */
   by: RestraintKind | null;
   line: string;
+  /** calm guidance on what suits the day when verdict is 'none' */
+  suits: string | null;
   best: Favour | null;
 }
 
@@ -113,11 +136,11 @@ export function ruling(row: DayRow, personal: PersonalDay | undefined, fmt: (min
   const best = open.find((f) => f.kind === 'abhijit') ?? open.find((f) => f.kind === 'amrit_kalam') ?? open[0] ?? null;
   const also = [...new Set(day.slice(1).map((r) => r.kind))].filter((k) => k !== top?.kind).map((k) => RESTRAINT[k].name);
   const more = also.length ? ` ${also.join(' and ')} ${also.length > 1 ? 'fall' : 'falls'} today too.` : '';
-  if (!best) return { verdict: 'none', by: top?.kind ?? null, line: top ? `${RESTRAINT[top.kind].line}${more}` : 'No clear time to begin in daylight today.', best: null };
+  if (!best) return { verdict: 'none', by: top?.kind ?? null, line: top ? `${RESTRAINT[top.kind].line}${more}` : 'No clear time to begin in daylight today.', suits: closedDayGuidance(top?.kind ?? null), best: null };
   const at = `${best.name}, ${fmt(best.from)} to ${fmt(best.to)}`;
   if (top) {
     const late = top.from <= sun.from && top.to < sun.to;
-    return { verdict: 'after', by: top.kind, line: `${RESTRAINT[top.kind].name} ${late ? `runs until ${fmt(top.to)}. Begin after it` : `begins at ${fmt(top.from)}. Begin before it`}: ${at}.`, best };
+    return { verdict: 'after', by: top.kind, line: `${RESTRAINT[top.kind].name} ${late ? `runs until ${fmt(top.to)}. Begin after it` : `begins at ${fmt(top.from)}. Begin before it`}: ${at}.`, suits: null, best };
   }
-  return { verdict: 'begin', by: null, line: best.kind === 'abhijit' ? `Begin in ${at}. Rahu Kaal is to be avoided absolutely.` : `Begin in ${at}.`, best };
+  return { verdict: 'begin', by: null, line: best.kind === 'abhijit' ? `Begin in ${at}. Rahu Kaal is to be avoided absolutely.` : `Begin in ${at}.`, suits: null, best };
 }

@@ -2109,3 +2109,39 @@ export function getTransitContactsSpecialPoints(): Array<'GL' | 'SL' | 'HL'> {
 export function getDailyOverlayHorizonYears(): number {
   return parseClampedIntEnv('DAILY_OVERLAY_HORIZON_YEARS', 5, 1, 10);
 }
+
+/** Whether Happy Hours Tier 2 AI Muhurta Copilot is enabled (`HAPPY_HOURS_AI=1`, default off). */
+export function isHappyHoursAiEnabled(): boolean {
+  return process.env.HAPPY_HOURS_AI?.trim() === '1';
+}
+
+/** Optional Gemini model override for Happy Hours Copilot (`HAPPY_HOURS_AI_MODEL`, empty -> `modelFor('fast')`). */
+export function getHappyHoursAiModel(): string {
+  return process.env.HAPPY_HOURS_AI_MODEL?.trim() ?? '';
+}
+
+/** Hard timeout for Happy Hours AI Copilot before deterministic Tier 1 fallback (`HAPPY_HOURS_AI_TIMEOUT_MS`, 2000..30000, default 10000 ms). */
+export function getHappyHoursAiTimeoutMs(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_AI_TIMEOUT_MS', 10_000, 2_000, 30_000);
+}
+
+/** Max output tokens for Happy Hours AI Copilot (`HAPPY_HOURS_AI_MAX_OUTPUT_TOKENS`, 256..2048, default 1024). */
+export function getHappyHoursAiMaxOutputTokens(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_AI_MAX_OUTPUT_TOKENS', 1024, 256, 2048);
+}
+
+/** Max extra read-only tool rounds for Happy Hours AI Copilot (`HAPPY_HOURS_AI_MAX_TOOL_ROUNDS`, 0..3, default 2). */
+export function getHappyHoursAiMaxToolRounds(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_AI_MAX_TOOL_ROUNDS', 2, 0, 3);
+}
+
+/** Strictness of personal Chandrashtama & adverse Tara rules (`HAPPY_HOURS_CHANDRASHTAMA_MODE`: `strict` | `caution_non_major`, default `strict`). */
+export function getHappyHoursChandrashtamaMode(): 'strict' | 'caution_non_major' {
+  const raw = process.env.HAPPY_HOURS_CHANDRASHTAMA_MODE?.trim().toLowerCase();
+  return raw === 'caution_non_major' ? 'caution_non_major' : 'strict';
+}
+
+/** Milliseconds before the Happy Hours screen shows explicit slow-city preparation progress (`HAPPY_HOURS_SLOW_DAY_PROGRESS_MS`, 1000..30000, default 5000 ms). */
+export function getHappyHoursSlowProgressMs(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_SLOW_DAY_PROGRESS_MS', 5_000, 1_000, 30_000);
+}

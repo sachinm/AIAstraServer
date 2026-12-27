@@ -55,6 +55,8 @@ model Auth {
   question_usage             QuestionUsage[]
   /// en | hi, asked at registration. Readings are English until Hindi ships (docs/billing/README.md).
   language                   String                 @default("en")
+  /// WP1.3: exact | approximate | unknown; controls whether Lagna & Bhava are shown on Happy Hours.
+  birth_time_certainty       String                 @default("exact") @map("birth_time_certainty") @db.VarChar(16)
   /// Shows the full charts and dashas in the chat's right sidebar.
   research                   Boolean                @default(false)
   /// M23 (docs/admin/01): set when an admin locks the account; every request and sign-in is refused while set.

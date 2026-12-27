@@ -4819,13 +4819,50 @@ confirm each before any change. Layer named on each item. Details and line numbe
 - **P1 · open · Release order.** The new screens need the new server; month names, moonrise and Bhadra spans need engine
   `v1.5.0`; stored `day_tables` rows must then be pulled again (`scripts/pull-day-tables.ts`). Order: engine, server,
   re-pull, web. The server works on `v1.4.5` rows meanwhile, without those fields. Owner: deploy session, on Sachin's yes.
-- **P1 · open · Verses unchecked.** The rules and significance tables cite Muhurta Chintamani by chapter from memory and the
-  common almanac lists; no verse was read (`rules.ts`, `significance.ts`). Deities of tithis differ between texts. Owner:
-  research. Done: each table checked against an edition, differences recorded.
+- **P1 · resolved on `feat/happy-hours-wp1-ai` (WP1.7) · Verses unchecked.** Audited `src/reading/luckyTimes/rules.ts` and `significance.ts` against *Muhurta Chintamani* (ch. 1 & ch. 2) and B.V. Raman's *Muhurta*; regional practices without a direct verse carry explicit `"by custom"` attributions (`docs/happy-hours/04-wp1-verification-report.md` §5).
 - **P2 · open · Strict days.** With every personal rule applied, about ten of thirty days hold a clear time for the test
-  birth. Sachin to confirm that Chandrashtama and an adverse Tara should close the whole day. Owner: Sachin.
-- **P2 · open · Birth time unknown.** Lagna and houses are shown for every birth; no stored flag marks an uncertain time.
-  Owner: reading-dev. Done: they are withheld when the time is not known.
-- **P2 · open · "How did it go?"** The one-tap follow-up of the plan's Stage 3 is not built. Owner: reading-dev.
-- **P3 · open · New place, first visit.** The first day is one short engine call; thirty days take three calls. Not timed
-  on the live engine. Owner: lucky.
+  birth. Sachin to confirm that Chandrashtama and an adverse Tara should close the whole day (`HAPPY_HOURS_CHANDRASHTAMA_MODE=strict` default in `src/config/env.ts`). Owner: Sachin.
+- **P2 · built on `feat/happy-hours-wp1-ai` (WP1.3), pending test run · Birth time unknown.** Additive `birth_time_certainty` column, Moon boundary check (`moonBoundaryFor`), `sanitizePersonalDay`, and Wireframe 9 UI implemented; deferred tests queued below.
+- **P2 · built on `feat/happy-hours-wp1-ai` (WP1.4), pending test run · "How did it go?"** Owner-only `life_events` (`category: 'muhurta_beginning'`) ledger + asked-once `FollowUpCard` implemented; deferred tests queued below.
+- **P3 · measured locally (WP1.5), staging cold-start pending · New place, first visit.** Timed locally (`austin` 1d `0.833 s`, 30d `13.894 s`; `san_jose` 31d `31.478 s`; `pune` 31d `33.529 s`; `daily_grade` 30d `0.799 s`); `> 5 s` progress UI added in `LuckyTimesPage.tsx`. Re-verify on live Lambda in WP2 Stage 2.3.
+
+---
+
+## Deferred Pre-Release Verification & Test Execution (Enhanced WP1)
+
+Filed 2026-12-27 by the Enhanced WP1 verification & build swarm (`feat/happy-hours-wp1-ai`). Heavy test suites, database migrations, and Playwright E2E runs were intentionally deferred from WP1 implementation and **must pass before merging into `develop` or starting WP2 release** (`docs/happy-hours/05-wp2-release-plan.md`).
+
+### P1 · Blocks `develop` Merge & WP2 Release
+
+- **P1 · open · `server-happy-hours-wp1` · `evals/fixtures/day-tables/panchang-v5/` referenced by `panchang.test.ts` is missing from git on `develop`.**
+  - **What is wrong:** `tests/unit/reading/luckyTimes/panchang.test.ts:13-15` reads `evals/fixtures/day-tables/panchang-v5/near-san-jose.json` and `grade-made-up-birth.json`, which do not exist on `develop` or `feat/happy-hours-wp1-ai` (only `evals/fixtures/day-tables/sanjose/2026-11.json`, `evals/fixtures/day-tables/drik-reference-2026-11-05.json`, and web's `src/pages/lucky/panchang.fixture.json` are tracked).
+  - **Owner:** lucky / reading-dev.
+  - **Done:** Restore/commit `evals/fixtures/day-tables/panchang-v5/{near-san-jose,grade-made-up-birth}.json` (or update `panchang.test.ts` to tracked fixtures) and pass `npx.cmd vitest run tests/unit/reading/luckyTimes`.
+- **P1 · open · `radha-happy-hours-wp1` · Deferred engine pytest runs (`WP1.1`).**
+  - **Finding:** Bare `python -m pytest -q` fails collection after `310.88s` with 2 `SystemExit: 0` errors on legacy PyQt GUI launchers `src/jhora/tests/test_ui.py` and `tests/test_ui.py` (`task-105.log`). Always exclude both GUI scripts in headless runs.
+  - **Commands to run in `C:/Users/Owner/Documents/work/wt/radha-happy-hours-wp1`:**
+    1. `C:/Users/Owner/Documents/work/AIAstra_Radha/.venv/Scripts/python.exe -m pytest --ignore=src/jhora/tests/test_ui.py --ignore=tests/test_ui.py -q`
+    2. `C:/Users/Owner/Documents/work/AIAstra_Radha/.venv/Scripts/python.exe -m pytest src/jhora/tests/test_v150_panchang_day.py -v`
+  - **Done:** Both commands exit 0 (or any unrelated legacy failures are triaged and documented in `docs/happy-hours/04-wp1-verification-report.md`).
+- **P1 · open · `server-happy-hours-wp1` · Deferred Server Vitest suites (`WP1.3`, `WP1.4`, Copilot, Registry & SQL allowlist).**
+  - **Commands to run in `C:/Users/Owner/Documents/work/wt/server-happy-hours-wp1`:**
+    1. `npx.cmd vitest run tests/unit/reading/happyHours`
+    2. `npx.cmd vitest run tests/unit/reading/luckyTimes` *(after resolving `panchang-v5` fixture above)*
+    3. `npx.cmd vitest run tests/unit/techniques/contracts.test.ts tests/unit/techniques/summaries.test.ts tests/unit/techniques/catalog.test.ts tests/unit/techniques/piecesDoc.test.ts tests/unit/rawSqlAllowList.test.ts`
+  - **Done:** All suites pass offline with `0` paid LLM calls (`firstRunJourney.test.ts` and `copilotEval.test.ts` green).
+- **P1 · open · `web-happy-hours-wp1` · Deferred Web Vitest & Playwright E2E screenshot verification.**
+  - **Commands to run in `C:/Users/Owner/Documents/work/wt/web-happy-hours-wp1`:**
+    1. `npx.cmd vitest run src/pages/lucky`
+    2. `npx.cmd playwright test --config e2e/playwright.config.ts e2e/lucky-times.spec.ts` *(generates `375`, `820`, and `1280` light & dark screenshots)*
+  - **Done:** Unit and Playwright tests pass; screenshots show zero AskBar clipping, clean typography, and Wireframes 8–11 approved by Sachin.
+- **P1 · open · `AIAstra_Server` · Apply migration `20261227100000_birth_time_certainty` and refresh shared Prisma client (WP2 Stage 2.2).**
+  - **Commands (after `--no-ff` merge to `develop`, via Haiku for `prisma generate`):**
+    1. `npx.cmd prisma migrate deploy`
+    2. `npx.cmd prisma generate` *(run in main checkout `C:/Users/Owner/Documents/work/AIAstra_Server` so shared `node_modules/.prisma` stays in sync)*
+    3. `npx.cmd prisma migrate status`
+  - **Done:** Migration applied cleanly with `birth_time_certainty` live on `auth` before deploying `aiastra-server-api`.
+
+### P2 · Pre-Release Manual Verification Sign-Offs
+
+- **P2 · open · `WP1.2` Published Panchang cross-check sign-off.** Compare the captured 31-day `san_jose` and `pune` adapter outputs (`wp1_engine_audit.json`) on target dates (`2026-12-29`, `2026-12-30`, `2027-01-07`, `2027-01-19`, `2027-01-21`, `2027-01-22`, `2027-01-25`) against published Drik Panchang / Rashtriya Panchang pages (`<= 1 min` windows, `<= 3 min` tithi/nakshatra ends) before tagging `AIAstra_Radha` `v1.5.0`.
+- **P2 · open · `WP1.6` Cross-device manual microphone verification.** Execute the Desktop Chrome, Android Chrome, and iOS Safari checklist in `docs/happy-hours/04-wp1-verification-report.md` §4 during WP2 Stage 2.3 staging verification.
