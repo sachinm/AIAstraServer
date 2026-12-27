@@ -8,6 +8,7 @@ import type { RequireUser } from '../auth/requestAuth.js';
 import { MAX_EVENTS_PER_CALL, recordEvents } from '../analytics/events.js';
 import { questionGate, quotaBody } from '../billing/questionGate.js';
 import { recordOutcome, saveBeginning } from '../reading/happyHours/beginnings.js';
+import { resolveHappyHoursAiAccess } from '../reading/happyHours/copilot.js';
 import {
   dismissForYourDay,
   seedAndBuildForYourDay,
@@ -109,13 +110,17 @@ export function registerLuckyRoutes(app: express.Express, deps: LuckyRouteDeps):
     const userId = await deps.requireUser(req, res);
     if (!userId) return;
     try {
-      const setup = await getSetup(svc, userId);
-      const quotaStatus = hasQuotaDelegates(deps.prisma)
-        ? await questionGate(deps.prisma).getStatus(userId).catch(() => null)
-        : null;
+      const [setup, quotaStatus, aiAccess] = await Promise.all([
+        getSetup(svc, userId),
+        hasQuotaDelegates(deps.prisma)
+          ? questionGate(deps.prisma, deps.now ? { now: deps.now } : undefined).getStatus(userId).catch(() => null)
+          : Promise.resolve(null),
+        resolveHappyHoursAiAccess(deps.prisma, userId, deps.now ? { now: deps.now } : undefined),
+      ]);
       return res.json({
         ...setup,
         quota: quotaStatus ? { remaining: quotaStatus.remaining, limit: quotaStatus.limit } : null,
+        aiEnabled: aiAccess.enabled,
       });
     } catch (e) {
       return fail(res, e);

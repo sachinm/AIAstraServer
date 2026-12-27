@@ -6,6 +6,8 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { withAgentRun } from '../../agents/registry.js';
+import { effectivePlan } from '../../billing/plans.js';
+import { readFeatureOverrides, type FeatureState } from '../../boards/features.js';
 import { questionGate, type PlanStatus, type QuestionTicket } from '../../billing/questionGate.js';
 import {
   getHappyHoursAiMaxOutputTokens,
@@ -13,6 +15,7 @@ import {
   getHappyHoursAiModel,
   getHappyHoursAiTimeoutMs,
   getReadingSpendCapUsd,
+  isHappyHoursAiEnabled,
 } from '../../config/env.js';
 import type { AskContext, AskReply } from '../luckyTimes/ask.js';
 import type { DayRow, PersonalDay } from '../luckyTimes/windows.js';
@@ -52,6 +55,80 @@ export interface CopilotDeps {
   now?: () => Date;
 }
 
+export const HAPPY_HOURS_AI_FEATURE_KEY = 'feature.happy_hours.ai';
+
+export type HappyHoursAiAccessSource =
+  | 'override_on'
+  | 'override_off'
+  | 'override_premium'
+  | 'override_premium_locked'
+  | 'env';
+
+export interface HappyHoursAiAccess {
+  enabled: boolean;
+  source: HappyHoursAiAccessSource;
+}
+
+function hasFeatureOverrideDelegate(prisma: PrismaClient): boolean {
+  const p = prisma as unknown as { userFeatureOverride?: { findMany?: unknown } } | null;
+  return typeof p?.userFeatureOverride?.findMany === 'function';
+}
+
+/**
+ * Resolves whether Tier 2 Happy Hours AI Copilot is active for a specific user (WP2 Stage 2.4 / 2.5).
+ * Precedence: newest `user_feature_overrides` row for `feature.happy_hours.ai` (`on` | `off` | `premium`)
+ * overrides global `HAPPY_HOURS_AI` env. Fails closed to global env on DB read error so Tier 1 never breaks.
+ */
+export async function resolveHappyHoursAiAccess(
+  prisma: PrismaClient,
+  userId: string,
+  opts?: {
+    featureOverrides?: (prisma: PrismaClient, userId: string) => Promise<Map<string, FeatureState>>;
+    now?: () => Date;
+  },
+): Promise<HappyHoursAiAccess> {
+  let override: FeatureState | undefined;
+  try {
+    if (opts?.featureOverrides) {
+      override = (await opts.featureOverrides(prisma, userId)).get(HAPPY_HOURS_AI_FEATURE_KEY);
+    } else if (hasFeatureOverrideDelegate(prisma)) {
+      override = (await readFeatureOverrides(prisma, userId)).get(HAPPY_HOURS_AI_FEATURE_KEY);
+    }
+  } catch {
+    override = undefined;
+  }
+
+  if (override === 'on') return { enabled: true, source: 'override_on' };
+  if (override === 'off') return { enabled: false, source: 'override_off' };
+  if (override === 'premium') {
+    const db = prisma as unknown as {
+      billingAccount?: {
+        findUnique?: (args: {
+          where: { user_id: string };
+          select: { is_paid: true; paid_plan: true; paid_until: true };
+        }) => Promise<{ is_paid: boolean; paid_plan: string | null; paid_until: Date | null } | null>;
+      };
+    };
+    if (typeof db?.billingAccount?.findUnique !== 'function') {
+      return { enabled: false, source: 'override_premium_locked' };
+    }
+    try {
+      const acct = await db.billingAccount.findUnique({
+        where: { user_id: userId },
+        select: { is_paid: true, paid_plan: true, paid_until: true },
+      });
+      const plan = effectivePlan(acct, opts?.now?.() ?? new Date());
+      return plan === 'plus' || plan === 'unlimited'
+        ? { enabled: true, source: 'override_premium' }
+        : { enabled: false, source: 'override_premium_locked' };
+    } catch {
+      return { enabled: false, source: 'override_premium_locked' };
+    }
+  }
+
+  return { enabled: isHappyHoursAiEnabled(), source: 'env' };
+}
+
 export interface CopilotOpts {
   userId: string;
   kundliId?: string | null;
@@ -65,6 +142,7 @@ export interface CopilotOpts {
   dayRowsByDate: Map<string, { row: DayRow; personal?: PersonalDay }>;
   fallback: AskReply;
   confirmQuota?: boolean;
+  aiAccessSource?: HappyHoursAiAccessSource;
 }
 
 export type CopilotOutcome =
@@ -323,6 +401,7 @@ export async function answerWithCopilot(deps: CopilotDeps, opts: CopilotOpts): P
               packTokens: opts.pack.estimatedPrefixTokens,
               initialTools: opts.initialTools.length,
               confirmQuota: opts.confirmQuota !== false,
+              accessSource: opts.aiAccessSource ?? 'env',
             },
           },
           async () => {
@@ -334,6 +413,11 @@ export async function answerWithCopilot(deps: CopilotDeps, opts: CopilotOpts): P
             let retryViolations: string[] | undefined;
             let lastResult: GeminiResult | null = null;
             let verifiedOutcome: CopilotOutcome | null = null;
+            let usageModel: string | null = null;
+            let totalPromptTokens = 0;
+            let totalCachedTokens = 0;
+            let totalOutputTokens = 0;
+            let totalThoughtTokens = 0;
 
             const maxCalls = maxToolRounds + 2;
             for (let step = 0; step < maxCalls; step++) {
@@ -364,6 +448,13 @@ export async function answerWithCopilot(deps: CopilotDeps, opts: CopilotOpts): P
                 cacheOwner,
               });
               lastResult = g;
+              if (g.usage) {
+                usageModel = g.usage.model || usageModel;
+                totalPromptTokens += g.usage.promptTokens || 0;
+                totalCachedTokens += g.usage.cachedTokens || 0;
+                totalOutputTokens += g.usage.outputTokens || 0;
+                totalThoughtTokens += g.usage.thoughtTokens || 0;
+              }
 
               const parsed = parseCopilotJson(g.text);
               if (!parsed) {
@@ -439,15 +530,18 @@ export async function answerWithCopilot(deps: CopilotDeps, opts: CopilotOpts): P
               verifiedOutcome = fallbackReply();
             }
 
+            const cacheHitPct =
+              totalPromptTokens > 0 ? Math.round((totalCachedTokens / totalPromptTokens) * 1000) / 10 : 0;
+
             return {
               value: verifiedOutcome,
-              usage: lastResult?.usage
+              usage: usageModel
                 ? {
-                    model: lastResult.usage.model,
-                    promptTokens: lastResult.usage.promptTokens,
-                    cachedTokens: lastResult.usage.cachedTokens,
-                    outputTokens: lastResult.usage.outputTokens,
-                    thoughtTokens: lastResult.usage.thoughtTokens,
+                    model: usageModel,
+                    promptTokens: totalPromptTokens,
+                    cachedTokens: totalCachedTokens,
+                    outputTokens: totalOutputTokens,
+                    thoughtTokens: totalThoughtTokens,
                   }
                 : undefined,
               output: {
@@ -455,6 +549,9 @@ export async function answerWithCopilot(deps: CopilotDeps, opts: CopilotOpts): P
                 rounds,
                 toolsCalled,
                 fallbackUsed: verifiedOutcome.status === 'ok' && verifiedOutcome.tier !== 'ai',
+                totalPromptTokens,
+                totalCachedTokens,
+                cacheHitPct,
                 chars: lastResult?.text.length ?? 0,
                 finish: lastResult?.finishReason ?? null,
               },
