@@ -30,6 +30,14 @@ export const FACT_CATALOG: Record<string, readonly string[] | '*'> = {
   'portal.dashboards': '*',
   'wizard.done': '*',
   'wizard.skipped': '*',
+  /** WP1.3: how certain the person's birth time is; controls whether Lagna & Bhava are shown on Happy Hours */
+  'birth.time_certainty': ['exact', 'approximate', 'unknown'],
+  /** WP1.4: opted out of "How did it go?" follow-up prompts on Happy Hours */
+  'happy.followup_opt_out': ['yes', 'no'],
+  /** Happy Hours "For Your Day": comma-joined dismissed scenario IDs */
+  'happy.dismissed_acts': '*',
+  /** Happy Hours Wireframe 11 empty-state seed ("What are you beginning this week?") */
+  'happy.week_focus': ['work', 'purchase', 'journey', 'study', 'none'],
 };
 
 /**
@@ -118,7 +126,14 @@ export async function readFacts(prisma: PrismaClient, userId: string) {
  * (`<mood>:<YYYY-MM-DD>`, read only through the profile pack's `moodFor`), so it never reaches the FACTS line or the
  * technique matcher (doc 66 §4.2); `portal.dashboards` is a menu choice (docs/dashboards/11).
  */
-export const NOT_A_READING_FACT: ReadonlySet<string> = new Set(['self.mood', 'self.mood.history', 'portal.dashboards']);
+export const NOT_A_READING_FACT: ReadonlySet<string> = new Set([
+  'self.mood',
+  'self.mood.history',
+  'portal.dashboards',
+  'happy.followup_opt_out',
+  'happy.dismissed_acts',
+  'happy.week_focus',
+]);
 
 /**
  * The facts the person has confirmed (a confirmation time, a catalogue key), key → value, for the technique matcher

@@ -85,6 +85,11 @@ export const SEALED_MODELS: Record<string, SealedModel> = {
   // M56 (docs/techniques/11 §4.2): the one status row per chart: stage, verdict, counts and named gaps (type ids, system
   // ids, dates like the activation rows); no engine value and no error text. Plain, like kundli_activation
   KundliPipeline: { table: 'kundli_pipeline', owner: { via: 'kundli_id' }, fields: {} },
+  // M57 (docs/techniques/11 §4.3, §4.5): the preparation queue and its lease hold status, counts, times, unit ids, dates
+  // and a short error (no engine value): plain, like kundli_pipeline. The prepared answers are chart readings: sealed
+  ReadingPrepJob: { table: 'reading_prep_jobs', owner: { via: 'kundli_id' }, fields: {} },
+  ReadingPrepLease: { table: 'reading_prep_leases', owner: { via: 'kundli_id' }, fields: {} },
+  ReadingPrepared: { table: 'reading_prepared', owner: { via: 'kundli_id' }, fields: { answer: json, keys_given: json, keys_cited: json } },
   KundliTransitOverlay: { table: 'kundli_transit_overlays', owner: { via: 'kundli_id' }, fields: { payload: json } },
   // only rows with a kundli_id belong to a person; global rows (kundli_id null) stay plain
   TransitSnapshot: { table: 'transit_snapshots', owner: { via: 'kundli_id' }, ownerOptional: true, fields: { snapshot: json } },

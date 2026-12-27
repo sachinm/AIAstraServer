@@ -13,7 +13,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
-import { getDigestSweepMaxMs, getKundliDigestEventToken } from '../../config/env.js';
+import { getDigestSweepMaxMs, getKundliDigestEventToken, getKundliSyncLeaseMs } from '../../config/env.js';
 import { queueLog, queueLogError } from '../../lib/queueLogger.js';
 import { withAgentRun } from '../../agents/registry.js';
 import { prismaChartDataRepo } from '../chartData/store.js';
@@ -22,6 +22,7 @@ import { buildDigest, type DigestBuildResult } from './build.js';
 import { markDigestInputsChanged } from './status.js';
 import { DIGEST_VERSION } from './types.js';
 import { recomputePipeline } from '../pipeline/status.js';
+import { isSyncRetrying } from '../pipeline/types.js';
 
 export const KUNDLI_DIGEST_SOURCE = 'kundli-digest';
 export const KUNDLI_DIGEST_SWEEP_SOURCE = 'kundli-digest-sweep';
@@ -130,7 +131,12 @@ export async function runKundliDigest(deps: DigestEventDeps, kundliId: string): 
   return { kundliId, topUp, build };
 }
 
-/** Kundlis the sweep builds: dossier ready, digest pending / stale / failed / of another version / stuck building; failed last. */
+/**
+ * Kundlis the sweep builds: dossier ready, digest pending / stale / failed / of another version / stuck building; failed
+ * last. Left out (doc 14 §3: no digest from a partial set): a chart whose engine pull is running (its sync lease is held)
+ * or being retried after a failure (`last_sync_error` carries SYNC_RETRYING_PREFIX); the run that finishes the pull
+ * queues the digest itself once the required rows are in. `last_sync_error` is sealed, so it is tested here, not in SQL.
+ */
 export async function findDigestCandidates(prisma: PrismaClient, batch: number, now: number): Promise<string[]> {
   const rows = await prisma.kundli.findMany({
     where: {
@@ -142,11 +148,15 @@ export async function findDigestCandidates(prisma: PrismaClient, batch: number, 
         { digest_status: 'building', OR: [{ digest_built_at: null }, { digest_built_at: { lt: new Date(now - DIGEST_STUCK_MS) } }] },
       ],
     },
-    select: { id: true, digest_status: true },
+    select: { id: true, digest_status: true, queue_started_at: true, last_sync_error: true },
     orderBy: [{ created_at: 'asc' }],
     take: batch * 3,
   });
+  const leaseMs = getKundliSyncLeaseMs();
+  const pulling = (r: { queue_started_at?: Date | null; last_sync_error?: string | null }) =>
+    (r.queue_started_at instanceof Date && now - r.queue_started_at.getTime() <= leaseMs) || isSyncRetrying(r.last_sync_error);
   return rows
+    .filter((r) => !pulling(r))
     .sort((a, b) => Number(a.digest_status === 'failed') - Number(b.digest_status === 'failed'))
     .slice(0, batch)
     .map((r) => r.id);

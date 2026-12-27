@@ -86,8 +86,47 @@ describe('one-per-page technique illustrations manual (docs/techniques/01..06)',
     }
 
     const joined = allContent.join('\n');
-    for (const t of TECHNIQUES) {
+    const standaloneDocs: Record<string, string> = {
+      'self.card.chat': 'docs/reading-engine/85-card-chat-bubble.md',
+      'reading.lens.thread': 'docs/techniques/09-full-thread-reading-and-astrologer-voice.md',
+    };
+    for (const [id, rel] of Object.entries(standaloneDocs)) {
+      const full = path.resolve(rel);
+      expect(fs.existsSync(full), `${id} doc ${rel}`).toBe(true);
+      expect(fs.readFileSync(full, 'utf8'), rel).not.toMatch(/radha|pyjhora|jhora/i);
+    }
+    for (const t of TECHNIQUES.filter((x) => !x.id.startsWith('career.') && !(x.id in standaloneDocs))) {
       expect(joined, `page for ${t.id}`).toMatch(new RegExp(`## Page \\d+ of \\d+ — \`${t.id.replace('.', '\\.')}\``));
+    }
+  });
+
+  it('documents every career.* technique in README.md and docs/techniques/career-blind/05..09 with balanced Mermaid subgraphs and no internal engine names', () => {
+    const careerDocs = [
+      'docs/techniques/README.md',
+      'docs/techniques/career-blind/00-overview-and-master-flowchart.md',
+      'docs/techniques/career-blind/05-technique-blind-past-events-and-career-charter.md',
+      'docs/techniques/career-blind/06-technique-monthly-7system-career-forecast.md',
+      'docs/techniques/career-blind/07-technique-weekly-56week-tactical-career-forecast.md',
+      'docs/techniques/career-blind/08-technique-method5-tajaka-varshaphala-sahams.md',
+      'docs/techniques/career-blind/09-unified-adaptive-blind-career-engine.md',
+    ];
+    const careerJoined = careerDocs
+      .map((rel) => {
+        const full = path.resolve(rel);
+        expect(fs.existsSync(full), rel).toBe(true);
+        const md = fs.readFileSync(full, 'utf8');
+        expect(md, rel).not.toMatch(/radha|pyjhora|jhora/i);
+        for (const b of mermaidBlocks(md)) {
+          const opens = (b.match(/^\s*subgraph /gm) ?? []).length;
+          const ends = (b.match(/^\s*end\s*$/gm) ?? []).length;
+          expect(ends, `${rel} subgraph balance`).toBe(opens);
+        }
+        return md;
+      })
+      .join('\n');
+
+    for (const t of TECHNIQUES.filter((x) => x.id.startsWith('career.'))) {
+      expect(careerJoined, `career doc for ${t.id}`).toContain(`\`${t.id}\``);
     }
   });
 });

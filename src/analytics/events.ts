@@ -10,6 +10,7 @@ export const EVENT_NAMES = new Set([
   'page_view',
   'tab_select',
   'view_select',
+  'ask_send',
   'week_select',
   'scenario_add',
   'scenario_remove',
@@ -23,6 +24,10 @@ export const EVENT_NAMES = new Set([
   'worry_open',
   'chip_select',
   'question_answer',
+  'beginning_remember',
+  'beginning_outcome',
+  'for_your_day_dismiss',
+  'for_your_day_seed',
 ]);
 
 export const MAX_EVENTS_PER_CALL = 50;

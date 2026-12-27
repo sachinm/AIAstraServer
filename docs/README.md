@@ -2,6 +2,13 @@
 
 > [Fundraising, commercial strategy and consumer release](fundraising/README.md)
 
+> **Where to find things in `docs/`:** system prompts and reading pipelines by life aspect in
+> [`system-prompt/README.md`](system-prompt/README.md) (the career reading DAG as run in December 2026 is
+> [`system-prompt/career/`](system-prompt/career/00-index.md)); technique contracts and illustrations by board in
+> [`techniques/README.md`](techniques/README.md); the reading method and numbered plans in `reading-engine/`; every change
+> in `change-log/`; open findings in `TODOS.md`; shared agent instructions per round in `briefs/`.
+> Conversational happy hours (personal timing answers): building agents start at [`happy-hours/03`](happy-hours/03-handoff-for-the-building-agent.md) (handoff and wireframes).
+
 Internal reference for developers working on the AdAstra astrology/kundli platform. Covers repo layout, modules, processes, UI, business logic, third-party integrations, and security (auth, JWT, encryption, DB).
 
 ---

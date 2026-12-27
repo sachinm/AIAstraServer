@@ -55,7 +55,9 @@ export type SubAgentId =
   | 'oracle.work'
   // the You board v2 agents (docs/reading-engine/66 §4.8 Layer 3)
   | 'self.oracle'
-  | 'self.personalizer';
+  | 'self.personalizer'
+  // Happy Hours AI Muhurta Copilot (WP1)
+  | 'happy_hours.copilot';
 
 export interface SubAgentDigestSpec {
   id: SubAgentId;
@@ -578,6 +580,16 @@ const RAW_SUBAGENT_DIGEST_SPECS: Record<SubAgentId, RawSubAgentDigestSpec> = {
     vargas: [],
     tableTypes: [],
     usesActivation: false,
+    cachePromptPrefix: true,
+    cacheOutput: 'technique_outputs',
+  },
+  'happy_hours.copilot': {
+    id: 'happy_hours.copilot',
+    techniqueId: 'lucky.ai_copilot',
+    sections: [],
+    vargas: [],
+    tableTypes: [],
+    usesActivation: true,
     cachePromptPrefix: true,
     cacheOutput: 'technique_outputs',
   },

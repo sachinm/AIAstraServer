@@ -15,6 +15,7 @@ import { loadDigest as realLoadDigest } from '../digest/load.js';
 import { queueDigestBuild } from '../digest/event.js';
 import type { DigestView } from '../digest/types.js';
 import { asRangePayload, type TransitRangePayload } from '../chartData/transitRange.js';
+import { resolveSharedSkyPlaceKey } from '../transits/timezoneMap.js';
 import { openRow } from '../../lib/pii/rawSql.js';
 import { getShadeShortHorizonMonths } from '../../config/env.js';
 import { addMonthsIso } from '../timeline/months.js';
@@ -96,11 +97,27 @@ export async function defaultLoadTransit(prisma: PrismaClient, kundliId: string,
   } catch (e) {
     console.warn('[area] sky overlay unreadable:', (e as Error).message);
   }
-  // Universal shared transit sky fallback (no per-person storage required; shared across all kundlis)
+  // Universal shared transit sky fallback (preferring canonical timezone place_key, e.g. Pune/Delhi -> India IST 18.52,73.86,5.5)
   try {
-    const sharedRows = await prisma.$queryRaw<Array<{ payload: unknown }>>`SELECT "payload" FROM "transit_range_skies"
-      WHERE "from_date" <= ${asOf}::date AND "to_date" >= ${asOf}::date
-      ORDER BY "fetched_at" DESC LIMIT 1`;
+    let preferredPlaceKey: string | null = null;
+    try {
+      const findKundli = (prisma as unknown as { kundli?: { findUnique?: (q: unknown) => Promise<{ lat?: number | null; lon?: number | null; tz?: number | null } | null> } }).kundli?.findUnique;
+      if (typeof findKundli === 'function') {
+        const k = await findKundli({ where: { id: kundliId }, select: { lat: true, lon: true, tz: true } });
+        if (k && typeof k.lat === 'number' && typeof k.lon === 'number' && typeof k.tz === 'number') {
+          preferredPlaceKey = resolveSharedSkyPlaceKey({ lat: k.lat, lon: k.lon, tz: k.tz });
+        }
+      }
+    } catch {
+      preferredPlaceKey = null;
+    }
+    const sharedRows = preferredPlaceKey
+      ? await prisma.$queryRaw<Array<{ payload: unknown }>>`SELECT "payload" FROM "transit_range_skies"
+          WHERE "from_date" <= ${asOf}::date AND "to_date" >= ${asOf}::date
+          ORDER BY CASE WHEN "place_key" = ${preferredPlaceKey} THEN 0 ELSE 1 END, "fetched_at" DESC LIMIT 1`
+      : await prisma.$queryRaw<Array<{ payload: unknown }>>`SELECT "payload" FROM "transit_range_skies"
+          WHERE "from_date" <= ${asOf}::date AND "to_date" >= ${asOf}::date
+          ORDER BY "fetched_at" DESC LIMIT 1`;
     if (sharedRows[0]) {
       const opened = await openRow('transit_range_skies', sharedRows[0]).catch(() => sharedRows[0]!);
       const parsed = coerceSharedSkyPayload(opened.payload, asOf);

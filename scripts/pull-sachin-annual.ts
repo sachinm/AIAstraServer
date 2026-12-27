@@ -16,6 +16,7 @@ async function main(): Promise<void> {
   const kundli = arg('kundli')!, from = Number(arg('from')), to = Number(arg('to'));
   if (!kundli || !from || !to) throw new Error('--kundli --from --to required');
   const dry = process.argv.includes('--dry-run');
+  const refreshStale = process.argv.includes('--refresh-stale');
   const keys: string[] = [];
   for (let y = to; y >= from; y--) {
     for (const t of ANNUAL_CHART_TYPES) for (const f of ANNUAL_CHART_VARGAS) keys.push(f === 1 ? `${t}@${y}` : `${t}@${y};divisional_chart_factor=${f}`);
@@ -23,7 +24,7 @@ async function main(): Promise<void> {
   }
   const deps = { repo: prismaChartDataRepo(prisma) };
   const stored = await ensureChartData(deps, kundli, keys, { noFetch: true });
-  const missing = keys.filter((k) => stored[k]?.status !== 'ready');
+  const missing = keys.filter((k) => stored[k]?.status !== 'ready' || (refreshStale && stored[k]?.stale === true));
   const per = await prisma.$queryRawUnsafe<{ b: bigint; n: bigint; s: bigint }[]>(
     "select pg_total_relation_size('kundli_data') as b, (select count(*) from kundli_data) as n, pg_database_size(current_database()) as s"
   );

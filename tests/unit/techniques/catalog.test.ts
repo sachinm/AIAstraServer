@@ -11,7 +11,7 @@ describe('technique catalogue', () => {
   it('ids are unique and look like <category or board>.<name>', () => {
     expect(new Set(TECHNIQUES.map((t) => t.id)).size).toBe(TECHNIQUES.length);
     // `reading.` is the clock layer shared by the Self, Love and Work boards (docs/reading-engine/70 §4.1 layers 2–3)
-    for (const t of TECHNIQUES) expect(t.id).toMatch(/^(work|love|self|lucky|general|digest|life|research|reading)\.[a-z0-9_.]+$/);
+    for (const t of TECHNIQUES) expect(t.id).toMatch(/^(work|love|self|lucky|general|digest|life|research|reading|career)\.[a-z0-9_.]+$/);
   });
 
   it('every category, board, status and chart source is valid', () => {
@@ -57,7 +57,7 @@ describe('technique catalogue', () => {
       expect(t!.status).toBe('built');
       expect(t!.algorithm.join(' ')).toContain(`scoring ${s.floor} or more`);
     }
-    const scenarioRows = TECHNIQUES.filter((t) => t.board === 'lucky' && !['lucky.avoid_bands', 'lucky.personal_overlay', 'lucky.day_tables', 'lucky.panchang_limbs'].includes(t.id));
+    const scenarioRows = TECHNIQUES.filter((t) => t.board === 'lucky' && !['lucky.avoid_bands', 'lucky.personal_overlay', 'lucky.day_tables', 'lucky.panchang_limbs', 'lucky.personal_pack', 'lucky.muhurta_tools', 'lucky.ai_copilot'].includes(t.id));
     expect(scenarioRows).toHaveLength(SCENARIOS.length);
   });
 
@@ -136,10 +136,16 @@ describe('technique catalogue', () => {
     for (const id of ['diagnosis', 'chapters', 'vocation', 'standing', 'ground', 'gain', 'struggle', 'year', 'clock', 'purview', 'audit', 'oracle']) {
       expect(techniqueById(`work.reading.${id}`)?.status, `work.reading.${id}`).toBe('built');
     }
-    // 144 built (the lens thread of docs/techniques/09; including self/love/work reading panels, stage checks, oracle synthesizers, character arcs, the 22 Self v2 rows of doc 66 §4.8 and the card chat of doc 85); 0 planned
-    expect(TECHNIQUES.filter((t) => t.status === 'built')).toHaveLength(144);
-    expect(TECHNIQUES.filter((t) => t.status === 'planned').map((t) => t.id)).toEqual([]);
-    expect(TECHNIQUES).toHaveLength(144);
+    // 147 built (the lens thread of docs/techniques/09; including self/love/work reading panels, stage checks, oracle synthesizers, character arcs, the 22 Self v2 rows of doc 66 §4.8, the card chat of doc 85, and the 3 Enhanced Happy Hours WP1 techniques); 5 planned career.* (docs/techniques/career-blind/05..09)
+    expect(TECHNIQUES.filter((t) => t.status === 'built')).toHaveLength(147);
+    expect(TECHNIQUES.filter((t) => t.status === 'planned').map((t) => t.id)).toEqual([
+      'career.unified_adaptive_blind_engine',
+      'career.blind_retrospective_charter',
+      'career.monthly_7system_forecast',
+      'career.weekly_56week_tactical',
+      'career.method5_tajaka_varshaphala',
+    ]);
+    expect(TECHNIQUES).toHaveLength(152);
   });
 
   it('the work families and the house-state layers are built', () => {

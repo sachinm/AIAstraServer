@@ -875,6 +875,9 @@ Built phases B0 and B1 of `docs/privacy/02`. Nothing is pushed, merged or deploy
   catalog with "no server fetcher yet" (`src/reading/chartData/store.ts`). Today's line and Good for / Better to wait
   (doc 45 §4.1) need them. Owner: reading-dev with the deploy session. Done: a fetcher and daily rows per person or from
   the shared sky.
+  _Checked 2026-12-26 (`origin/develop` 2004fc8): the Lucky times board reads the shared `day_tables` and the personal
+  overlay through its own service (`src/reading/luckyTimes/service.ts`); the chat pipeline still has no reader
+  (`chartData/catalog.ts:262-264` lists `daily_grade` and `muhurta` as `served: false`; `store.ts:323-325` refuses them)._
 - **P2: Past-reading ratings may not persist.** 2026-11-05. `past_life_reading` is not seeded in `chart_data_types` and
   the foreign key is restrictive, so the upsert likely fails and `pastReadingFlow.ts:1125-1191` falls back to memory.
   Verify against the live table first. Owner: reading-dev. Done: ratings survive a restart.
@@ -926,9 +929,14 @@ Built phases B0 and B1 of `docs/privacy/02`. Nothing is pushed, merged or deploy
   zones is not consulted. Callers must pass `params.tz_name`; doc 47 §3.3 asks the API to resolve it. Owner: engine pass.
 - **P3: Engine `drik.vaara` turns to the next weekday just after local noon.** 2026-11-05. Documented in `docs/daily-types.md`
   and worked around in the export; a direct caller gets the wrong weekday in the afternoon. Owner: engine pass.
-- **P2: Served day functions not exposed: moonrise/moonset, choghadiya, amrit kaal, lunar month, samvatsara, chandrashtama, udaya lagna, festivals.**
+- **P2: Served day functions not exposed: moonrise/moonset, lunar month, samvatsara, chandrashtama, udaya lagna, festivals.**
   2026-11-05. All exist in `drik.py` / `vratha.py`; no Lambda type returns them. Doc 47 §3.3 lists the additions. Owner:
   engine pass (Sachin opens).
+  _Checked 2026-12-26 against the engine tag `v1.4.5` (PyJHora server adapter, `daily_export.py:591-631`): choghadiya (16
+  rows) and the panchaka rahita windows ARE served in `muhurta` (calc_version 4) and were taken off this title; the
+  rest are still not served. "Amrit kaal" in doc 47 §3.3 points at `drik.amrit_kaalam`, which is only the Amrit
+  choghadiya; the star-based Amrit Kalam is `amrita_gadiya`, already served. Full three-layer inventory and port
+  order: `docs/deep-research/panchang-calendar-apps/02-panchang-computation-and-engine-inventory.md` §4, §5._
 
 ## Filed 2026-11-05 by the day-tables Phase 0 check (docs/reading-engine/47 §9)
 
@@ -3648,6 +3656,10 @@ items 05 marks "Filed"). Nothing below was fixed.
 - **P1 · open · `panchaka_rahitha` is the Kerala sum-mod-9 scheme, served under a name that suggests the Dhanishtha
   Panchaka.** `panchanga/drik.py:2989`, in the muhurta day windows (03 §9). Source: `tajika-prashna-muhurta/muhurta-doshas.md`
   [H16]. [engine][lucky] Done: renamed and tagged by scheme; Dhanishtha Panchaka served as its own field.
+  _Note 2026-12-26: the PyJHora engine already has the Dhanishtha window as `drik.next_panchaka_days` (`drik.py:3130` at
+  `v1.4.5`: the Moon's entry into Aquarius to its entry into Aries), not served; `panchaka_rahitha` is at `:3115`. The
+  served `panchaka` field is read by no AdAstra API code. See the new finding on `panchaka_rahitha`'s inputs below
+  ("Filed 2026-12-26 by the panchang and calendar-apps research")._
 - **P1 · open · Argala lacks the text's node reversal and third-house rule.** `natal_export._build_argala`: no Ketu
   reversal (JS 1.1.10; BPHS 31.6 names both nodes), no malefic argala from the 3rd, no net verdict, nothing on special
   points. Source: `jaimini-apparatus/argala-virodhargala.md` [G05]. [engine] Done: variants tagged, net verdict per house.
@@ -3754,6 +3766,12 @@ items 05 marks "Filed"). Nothing below was fixed.
   `tajika-prashna-muhurta/tajika-yogas.md` [H05]. [engine]
 - **P2 · open · Verify `gauri_choghadiya`'s scheme** (North choghadiya vs Tamil Gowri); it is in the muhurta day windows
   at `b902bea`. Source: `tajika-prashna-muhurta/choghadiya.md` [H15]. [engine][lucky]
+  _Checked 2026-12-26 at table level (code read, engine tag `v1.4.5`, `const.py:1070-1087`): all seven day rows and
+  seven night rows equal the North Indian weekday-lord rule in `choghadiya.md` §4; the Tamil Gowri names are nowhere
+  in the engine (`docs/deep-research/panchang-calendar-apps/02` §3.2). The Tuesday day and night rows also equal Drik
+  Panchang's choghadiya page for New York, 22 Dec 2026 (order, and parts of one eighth of the day and of the night).
+  Scheme settled: North Indian. What remains is separate: no AdAstra API code reads the `choghadiya` field, and the
+  engine has no Tamil Gowri table. This item can be closed when the engine docs name the scheme._
 - **P3 · open · Tajika "semi_sextile" is in the aspect export;** the texts have no aspect at 2/12. Keep it out of yogas and
   the year lord. Source: `tajika-aspects-deeptamsha.md` [H04]. [engine]
 - **P2 · open · Annual types missing:** Varsha Narayana, Tajika monthly chart, year-chart harsha / pancha-vargiya bala.
@@ -4446,3 +4464,405 @@ Each entry names the atlas pair that shows it. Nothing here was fixed; the atlas
   served. Not changed here. Done: the same recheck as the clock rows (`PIPELINE_REFUSED_RECHECK_DAYS`).
 - **P3 · open · `SELF_V2_PRESSURE_RETRY_HOURS` is no longer read** (`getSelfV2PressureRetryHours` in `config/env.ts` is
   unused). Done: removed from env.ts and the Lambda configuration by the deploy session.
+
+## Filed 2026-11-22 by the registration pull test (`scripts/registration-pull-test.ts`, fake user `seeduser-regtest-1122`, kundli `665dfcd0`)
+
+- **P1 · fixed on `fix/registration-pull`, not merged or deployed (6be48c8: all four calls removed) · A new chart's sync and sign-up make a paid Gemini call on staging.** `processOneKundliRow`
+  (`services/kundliQueueService.ts`, the `!wasCompleted` branch) calls `ensureGeminiCacheForUser` on a new chart's first
+  completion, and sign-up (`services/authService.ts`) calls it again. Staging has `CHAT_LLM_PROVIDER=gemini`,
+  `GEMINI_CACHE_ENABLED=1` and `GEMINI_CACHE_TABLE` set; CloudWatch shows `geminiCache created` (TTL 604800 s) lines, so
+  every registration POSTs a Gemini `cachedContents`. Because of it the test could not send the deployed `kundli-sync`
+  event and ran the worker locally with the cache forced off. Done: the cache behind its own flag (off until Sachin says
+  yes), or `GEMINI_CACHE_ENABLED=0` on staging.
+- **P1 · fixed on `fix/registration-pull`, not merged or deployed (7d06aba) · `pullRest` reports nothing left when it throws.** In `kundliQueueService.ts` `pullRest` catches the error
+  and returns with `remaining=[]`, so `more:false`: the worker does not re-invoke itself, the run logs `ran /
+  gateComplete`, and `queueDigestBuild` builds the digest from a partial set. On the test chart the rest pull died at
+  102 s (Prisma `kundliData.upsert` error) with 149 of 195 types not stored; the digest was then built on 126 rows.
+  Lambda logged `kundli_full_pull_failed` 6 times in 7 days (one on `75b0d618` at 16:09Z today, `server conn crashed?`).
+  Done: an exception counts as `more` (re-invoke) and no digest is queued until the pull ends.
+- **P1 · fixed on `fix/registration-pull`, not merged or deployed (0c13c10: serial writer + retry; the limit itself is unchanged) · One database connection for four parallel pulls.** The Lambda `DATABASE_URL` has `connection_limit=1`
+  (pgbouncer) while `KUNDLI_QUEUE_MAX_FETCHES_PER_USER=4`. Lambda logged 176 "Timed out fetching a new connection from
+  the connection pool" lines in 7 days. Done: the limit raised or the concurrency matched to it, and a pool timeout
+  retried instead of ending the pull.
+- **P1 · open · Staging database outages.** `FATAL: service temporarily unavailable` at about 16:08:30Z and again at
+  about 16:35Z on 2026-11-22 (local script), `server conn crashed?` on Lambda at 16:09Z, and "can't reach database
+  server" for about a minute after the first. Cause not found. Done: Render metrics and pgbouncer limits checked, cause
+  named.
+- **P2 · fixed on `fix/registration-pull`, not merged or deployed (2fafae9 + 7d06aba; "done" still needs a live run) · 68 registration types never pulled on the new chart, level-3 dashas among them.** After the run:
+  126 of 195 types ready. No row: 26 dashas (`saptharishi_nakshathra` … `nirayana`), all seven `.l3` types
+  (`vimsottari`, `dwisatpathi`, `yogini`, `tithi_ashtottari`, `kaala`, `karaka`, `narayana`), `strength.bhava`,
+  `strength.vimsopaka`, `strength.harsha`, `sahams`, `maturity_ages`, `bhava`, `reading_tables`, `relations.*` and
+  `yogas.*` for 11 vargas, and the seven annual `current` pointers. Manifest: `pulling / incomplete 140/209`, REQUIRED
+  `dasha:vimsottari no_level_3` and `dasha:narayana no_level_3`. A direct effect of the `pullRest` entry above; the
+  deployed sweep would only resume it when the user is active (the fake user was left `is_active=false` on purpose, see
+  below). Done: a new registration reaches `chart_ready` on its own.
+- **P2 · fixed on `fix/registration-pull`, not merged or deployed (0c13c10 pool settles, 2fafae9 reset after 10 min in every sync run of the chart) · A row is left `fetching` after a failed upsert.** Test chart: `dasha.kaala` stays `fetching` after the
+  pull died. `f3d117b0`: `annual.tithi_pravesha` `year=2029;divisional_chart_factor=6` has been `fetching` since
+  2026-11-15 22:28Z. Done: the failure path marks the row `failed` (or releases it), so nothing stays `fetching`.
+- **P2 · fixed on `fix/registration-pull`, not merged or deployed (d8c8d20: stage `inactive`; migration 20261122300000 to apply) · Inactive `f3d117b0` is shown as `pulling` and will never finish.** Its user is `is_active=false`
+  (the `archishasinha` research chart). All three sweeps (sync, facts, clocks) filter `is_active`, so the new retry never
+  picks it; 55 registration types added since April have no row; no CloudWatch line for it in 3 days; no
+  `kundli_pipeline` row. `scripts/gate-check.ts` still reports `stage=pulling verdict=incomplete`. Decide: run it once by
+  hand, give inactive charts a `paused` stage, or leave them out of the check.
+- **P3 · open · Measured numbers (local worker, staging database, not Lambda).** Gate rows 26 s, facts and chat open at
+  about 45 s, rest pull died at 102 s, sync returned at 121 s, digest built by about 311 s on partial rows (about 50 s of
+  build). Plan: pull ~2 min, digest median 71 s. Rerun on Lambda once the Gemini cache entry above is closed.
+- **P3 · open · Clean up the fake test user.** `seeduser-regtest-1122` (kundli `665dfcd0`) is left `is_active=false`
+  so no deployed sweep touches it. Delete it (a database write: Sachin's OK), or set it active to watch the deployed
+  retry finish it (no Gemini cache then: the chart is already completed).
+- **P3 · open · The test script polls through the same 1-connection pool** (`scripts/registration-pull-test.ts`), which
+  adds contention to the pull it measures. Done: poll with a plain client.
+## Filed 2026-11-22 by the registration pull fixes (branch `fix/registration-pull`, commits 6be48c8..d8c8d20)
+
+- **P1 · open · Apply migration `20261122300000_kundli_pipeline_inactive` before this branch deploys (owner: deploy
+  session).** It widens M56's `kundli_pipeline_stage_check` with `inactive` (drop and re-add the CHECK, no data change).
+  Without it a write of `inactive` is refused and logged (`kundli_pipeline_write_failed`); the gate still shows `inactive`
+  from the live account. Needs M56 applied first. Done: applied with `prisma migrate deploy`.
+- **P2 · open · Web and admin do not know stage `inactive`.** `PipelineStage` (src/reading/pipeline/types.ts) is a contract
+  the web builds against; `AIAstra_WEB` and `aiadastra_admin` must show it (line: "This account is not active, so its
+  chart is not being prepared."). Done: both repos handle it.
+- **P3 · open · The digest sweep's wait is narrower than the sync path's.** `findDigestCandidates`
+  (src/reading/digest/event.ts) now skips a chart whose sync lease is held or whose pull is being retried (follow-up
+  commit on `fix/registration-pull`), but it does not check `registrationRowsVerdict`: a chart whose required row failed
+  between runs (no lease, no retry label) can still get a digest from the sweep. Kept narrow on purpose so a given-up
+  required row does not hold the digest forever (next entry). Done: decided with the next entry.
+- **P2 · open · A required row given up never lets the sync path queue the digest.** After PIPELINE_GIVE_UP_FAILURES the row
+  is a `gap` and `registrationRowsVerdict` stays `incomplete`; the chart is `blocked` and only the digest sweep builds it.
+  Done: Sachin decides whether a given-up required row may build the digest (with the gap named) or keeps the chart blocked.
+- **P2 · open · Where chat now makes its Gemini cache.** After 6be48c8 the only caller of `ensureGeminiCacheForUser` is
+  `src/services/geminiChatService.ts:330` (`void ensureGeminiCacheForUser(prisma, userId)` when `isGeminiCacheEnabled()`),
+  i.e. when a chat question is asked; the first question after sign-up pays the cache creation. That cache is still the
+  7-day DynamoDB-pointer one, outside `llm_cache_entries` (docs/gemini-cache/README.md; `feat/ops-drill-ledger` owns it).
+  `tests/unit/geminiCacheCallers.test.ts` fails if a new caller appears. Done: the chat cache is in the ledger with the
+  45-minute limit.
+- **P3 · open · Stuck `fetching` rows are reset only on charts a sync run reaches.** `resetStuckFetching` (chartData/store.ts)
+  runs per kundli at the start of `runKundliSync`; inactive charts and complete charts with a stuck `year=` row
+  (`f3d117b0` `annual.tithi_pravesha` since 2026-11-15) are not reached (the claim lease still lets any later ask take such
+  a row after 90 s). A global reset needs an index led by `status` on `kundli_data`. Done: a sweep-level reset, or accepted.
+- **P3 · open · Stored `kundli_pipeline` rows of inactive charts keep their old stage.** No sweep recomputes them (they are
+  skipped); the gate and `scripts/gate-check.ts` read the live account, the admin reading the stored row does not. Done:
+  recompute when an account is deactivated, or a one-off recompute.
+- **P3 · open · A retried `claim` can wait out its own lease.** `serialRetryRepo` retries `claim` on a dropped connection;
+  if the first try committed before the drop, the retry finds its own fresh `fetching` row, returns "not owned", and the
+  run waits up to 90 s (the lease) for a fetch nobody makes, then reports the item `still fetching`. Rare (needs a drop
+  after commit). Done: the claim returns the row's `fetch_started_at` and a retry that sees its own claim treats it as
+  owned, or accepted.
+- **P3 · open · The in-process fallback keeps the "retrying" label without a retry.** Off Lambda (and in
+  `processKundliSyncQueue`) a failed rest pull writes `pull retrying: …` but nothing re-invokes; the stage stays `pulling`
+  until the next login or sweep run clears it. The worker path writes the final text when no re-invoke went out. Done:
+  the in-process path writes the final text too.
+- **P3 · open · The retry back-off is spent inside a Lambda invocation.** A retried sync run sleeps 10 s to 240 s
+  (KUNDLI_SYNC_RETRY_BACKOFF_MS) before it starts; that time is billed. Done: accepted, or a scheduled one-off event.
+- **P3 · open · One serial writer per repository, not per process.** `chartDataDeps(prisma)` builds a new repository per
+  call, so a chat agent's `getChartData` during a sync has its own writer on the same one-connection pool; the retry covers
+  a pool timeout there. Done: a process-wide writer if `chart_data_db_retry` lines persist after deploy.
+- **P3 · open · Pull errors are stored and logged as safe text.** `last_sync_error` and `kundli_full_pull_failed` now hold
+  `database <class>` for a passing database error (`safeErrorText`, chartData/dbWriter.ts) instead of Prisma's text (it
+  can name the database host). Done: the doc 14 call ledger's error classes cover what staff need.
+- **P2 · open · Tests written, not run (owner's instruction, 2026-11-22).** New: `tests/unit/geminiCacheCallers.test.ts`,
+  `tests/unit/reading/chartData/dbWriter.test.ts`, `tests/unit/reading/chartData/stuckFetching.test.ts`. Changed:
+  `tests/unit/reading/backgroundChartPull.test.ts`, `tests/unit/reading/registrationFullPull.test.ts`,
+  `tests/unit/reading/pipeline/manifest.test.ts`, `tests/unit/reading/prep/gate.test.ts`, `tests/unit/reading/digest/event.test.ts`. Not re-run after the change:
+  `tests/unit/kundliQueue*`, `tests/unit/chartStatus.test.ts`, `tests/unit/reading/digest`, `tests/unit/reading/prep`,
+  `tests/unit/auth`, `tests/unit/profile`. Only `npx tsc --noEmit` was run (exit 0). Done: all run green.
+- **P3 · open · `scripts/registration-pull-test.ts` header is out of date.** It says the deployed run would create a
+  Gemini cache at completion; after 6be48c8 it does not, so the deployed `kundli-sync` event can be used for the rerun
+  (still no paid call). Done: header updated and the rerun done on Lambda.
+
+## Filed 2026-11-22 by prep phase 2 build (branch feat/prep-p2-queue, doc 11 rev 4 §8 steps 4–5)
+
+- **P1 · open · Apply M57 before this branch deploys (owner: deploy session).** `20261122200000_reading_prep_m57` adds
+  `kundli_slices.scope_key`; `src/reading/slices/store.ts` (upsert and findMany) and `src/reading/clocks/layerCache.ts`
+  read that table without a select list, so with the new client and no column those reads fail, even with
+  READING_PREP=0. Done: M57 applied (`prisma migrate deploy`) before the API Lambda carrying this branch is deployed.
+- **P2 · open · `READING_PREP_CHARTS` is a soft cap.** `claimChartLease` (`src/reading/prep/queue.ts`) counts other live
+  leases in a subquery of the same INSERT; two invocations starting in the same instant can briefly hold one chart more.
+  Done: accepted, or an advisory lock around the count.
+- **P2 · open · Plan/code mismatch: jobs are written at `preparing`, not `chart_ready`.** In `pipeline/status.ts`
+  `chart_ready` means the digest is still building, and the processors need the digest, so the jobs are written by the
+  recompute that would return `preparing` (chart ready and digest built). Done: doc 11 §4.2/§4.3 wording updated.
+- **P2 · open · Doc 11 §4.8 and §5 disagree on a dashboard whose job failed for good.** §4.8 implies that dashboard
+  stays locked; §5 says a board builds on open after any preparation failure. Built as settled = open (the brief and §5);
+  a retry of a failed job keeps `settled_at` so an open chart is not re-locked. Done: Sachin picks one; the doc says it.
+- **P2 · open · With READING_PREP=1 every digest rebuild re-locks the gate** until the chart is prepared again
+  (`digest/build.ts` → `resetPrepJobs` clears `settled_at`). Matches §4.8 "Existing charts" for the switch-on, but also
+  applies to every engine-release rebuild. Done: accepted, or settled_at kept across a rebuild whose inputs hash the same.
+- **P2 · open · Only the build door names its dashboard to the gate.** `queueSelfReadingBuild` passes `{ dashboard }`;
+  `boards/v3Service.ts`, `self/v3/service.ts`, `self/v2api/service.ts` and `routes/areaRoutes.ts` call `readingGate`
+  without one, so after 15 minutes the per-dashboard fallback does not open them (they open only when every job is
+  settled). Done: each door passes its board.
+- **P2 · open · Rule 10 tension: Node-worked ledgers are stored as prepared units.** The chart job stores the
+  sub-technique outputs (S1–S10, incl. the promise and risk ledgers), the 12 area briefs and the promise ledger in the
+  natal core, as doc 11 §4.9 lists them as kept suppliers; §6 rule 10 says a prepared answer holds engine rows and model
+  findings only. `self/sub/promise` is reached transitively through `runSelfSubTechniques` (the static import test
+  checks direct imports only). Done: Sachin decides whether these units stay, or the doc 07 E6 engine fields replace them.
+- **P3 · open · `kundli_slices.scope_key` is added and written by nothing yet.** Phase 3 (agent slices per scope) writes
+  it. Done: written by the phase 3 slice store, or dropped.
+- **P3 · open · Board slices hold natal digest rows only.** Love/Work slices carry the digest's house, planet, point and
+  yoga rows for the board's houses and charts; dated activation rows by house are left to the phase 3 period cells.
+  Done: phase 3 decides whether a board slice also carries its houses' dated rows.
+- **P3 · open · The main checkout's Prisma client was regenerated from this worktree's schema** (shared
+  `node_modules/.prisma` through the junction). Done: `npx prisma generate` run again from the main checkout (Haiku
+  sub-agent) once this branch is merged or dropped.
+- **P3 · open · The phase 2 tests are written and not run** (owner's instruction for this cycle):
+  `tests/unit/reading/prep/{order,queue,store,processors,gatePrep,imports,dispatch}.test.ts` and the two new
+  `rawSqlAllowList` entries. Done: `npx vitest run tests/unit/reading/prep tests/unit/rawSqlAllowList.test.ts` passes.
+
+## Filed 2026-11-22 by the dev session: shared sky by place vs by timezone (Sachin asked to confirm the logic)
+
+- **P1 · open · Lucky Times serves one reference city per timezone** (`LUCKY_REFERENCE_PLACES`, `src/config/env.ts:609-615`:
+  Pune for all of IST, New York for all of US Eastern, and so on). That is sound for what depends only on the instant
+  and the local date (planet longitudes, sign stays, stations, lunations, eclipses, the date boundary). It is **not**
+  sound for what depends on sunrise, sunset or the local horizon: the weekday lord and hora (they change at sunrise),
+  Rahu kaal, Gulika, Yamaganda, Abhijit, the muhurta windows, the tithi and nakshatra "at sunrise", and any transit
+  lagna. Across one timezone sunrise differs by up to about an hour (IST: Kolkata vs Mumbai about 60 min; US Eastern:
+  Boston vs Detroit about 40 min). A person in Kolkata reading Pune's Rahu kaal is shown the wrong window.
+  Done: sunrise-based day tables keyed by the person's place (`day_tables` is already keyed by place, two-decimal
+  coordinates; snap to the nearest stored city within a set distance, e.g. 50 km, instead of the timezone); the
+  instant-only sky stays shared worldwide by instant (`transit_instants`, `transit_range_skies`); the person's houses
+  stay the engine's per-kundli overlay (`kundli_transit_overlays`).
+
+## Filed 2026-12-25 (cache cost and release work)
+
+- **P1 · open · Opening Love or Work for the first time re-runs the whole You reading, and those builds failed.**
+  Corrected 2026-12-25: this was filed as "rebuilds on every return visit on a new day". The two rebuilds match the
+  first opening of Love (`board_layout` love created 12-18 07:04:26) and Work (12-19 09:52:08) to the second. The first
+  open queues the board's unread cards through the Self build, which re-made the You Oracle for the new day, failed, and
+  never reached the cards: no Love or Work card was read for this person. Original evidence: Kundli
+  `201d5c53`: built 2026-12-16, rebuilt 12-18 07:04 UTC (`area_builds` `self.v2` failed "oracle failed") and 12-19
+  09:52 UTC (failed "oracle partial"); kundli `400bd04f` first build 12-19 17:36 failed "personalizer failed". Each
+  build is keyed by `as_of` (the day), so a stored board is not reused the next day. 12 of the 16 failed
+  `self.oracle.v2` runs say "This model is currently experiencing high demand"; the others are timeouts
+  ("Gemini call timed out after 120000ms" / "60000ms"), which record $0 though the provider may bill a call it was
+  still answering. Owner: reading-dev, Sachin decides whether a built board stays locked across days. Done: the
+  intended rule (locked until what?) is written down and a return visit the next day follows it; timed-out calls
+  record what is known.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · The prewarm before a chat question saved nothing, and the question's agent spans are recorded
+  twice.** 19 Dec, account `8a085ebd`: the prewarm run `a65aa42b` ran `specialist:promise` ($0.0063) while the person
+  was typing; the question run `10de2c0f` then ran `promise` again with `cached_tokens` 0 on every call (196K prompt
+  tokens). Also `reading_agent_spans` holds each model call of that run twice (`promise` and `specialist:promise`,
+  same tokens and cost; `synthesize` twice), so a sum over spans is double the trace's `est_cost_usd` ($0.088337).
+  Owner: reading-dev. Done: a prewarmed question shows cached tokens (or the prewarm is removed), and one model call
+  is one span.
+  _Origin: Filed 2026-12-25 while costing one chat question._
+- **P2 · open · 15 unit tests fail on the live release code (`3bebf97`), in 11 files.** Seen 2026-12-25 with fake model
+  keys and `READING_EXPLICIT_CACHE=0`; each file also fails when run alone: `astroKundliExportSpacing` (4), `env`
+  (`isAstroKundliConfigured`), `reading/backgroundChartPull`, `reading/run` (thinking config), `reading/chartData`
+  (migrations seed), `reading/digestPack`, `reading/digest/event`, `reading/pipeline/retry`, `reading/prep/gate`,
+  `reading/self/v2/subTechniques`, `techniques/piecesDoc` (2). Some may come from the local `.env`; cause not traced.
+  Owner: reading-dev. Done: `npx vitest run tests/unit` is green on the release branch.
+  _Origin: Filed 2026-12-25 while checking the two-commit cache release._
+- **P2 · open · A cache made when the question box opens can sit unused for 30 minutes.** `src/reading/clarify/prewarm.ts`
+  creates the person's Gemini cache before they ask; if they ask nothing, nothing releases it (release-on-completion,
+  `beginCacheWork` in `cacheSweep.ts`, runs only when a question or a board build ends) and the live account has no
+  scheduled cache sweep (EventBridge holds only `kundli-digest-sweep` and `kundli-sync-sweep`, both disabled, seen
+  2026-12-25). The 45-minute in-process recycle timer does not fire on a frozen Lambda. Owner: reading-dev, Sachin
+  decides between no prewarm, a shorter prewarm TTL, or a scheduled sweep. Done: an abandoned prewarm cache is gone
+  within minutes.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P2 · open · Three more tests fail on the branch (seen 2026-12-25, not from the cache work).**
+  `tests/unit/reading/self/v2api/routes.test.ts` and `tests/unit/reading/self/v3/routes.test.ts` confirm routes answer
+  500 (same missing `SELF_CONFIRM_CLAIM_RE` export as the typecheck error);
+  `tests/unit/reading/run.test.ts` "sends the thinking config" gets `thinkingLevel: 'medium'` where it expects
+  `thinkingBudget: 2048` (cause not traced). Owner: reading-dev. Done: all three pass.
+  _Origin: Filed 2026-12-25 by the December spend trace._
+- **P3 · open · One sign-in check failed on a database read on live.** API log 2026-12-26 05:54:37 UTC, before the
+  cache release: `request auth: auth row read failed, failing closed` (`PrismaClientUnknownRequestError`). Seen once in
+  a 15-minute window, about a minute after the one-transaction question-limit write
+  (`docs/change-log/25-question-limit-5-nov-dec-accounts-2026-12-25.md`); a link is not established. Owner:
+  server-dev. Done: cause known, or not seen again in a week of logs.
+  _Origin: Filed 2026-12-25 while verifying the cache release._
+- **P2 · open · Dashboard refresh is switched off on the website until the cache cost work is done (target
+  2027-01-03).** `docs/change-log/26-dashboard-refresh-buttons-disabled-2026-12-25.md`. Button only: the server still
+  accepts a refresh and can still rebuild on its own. Owner: Sachin decides when. Done: the `VITE_REFRESH_PAUSED` line
+  is removed from the web `.env.staging`, or the switch is kept on `develop` too.
+  _Origin: Filed 2026-12-25._
+- **P3 · open · `BoardV3.gate.test.tsx` "reads the board every 5 s while locked, stops once open, and starts nothing"
+  fails on the live web code (`d9c9fab`).** Cause not traced. Owner: web-dev. Done: the test passes.
+  _Origin: Filed 2026-12-25 while testing the refresh switch._
+- **P2 · open · General Reading pops up after sign-in until a dashboard reading costs under $0.30** (change 30: they land on You underneath; opening it costs nothing). Sachin,
+  2026-12-25; `docs/change-log/27-land-on-general-reading-and-tagline-2026-12-25.md`. Conditions: the caching cost
+  increase handled, the dashboard reading method revised, under $0.30 a reading, refactoring finished. Owner: Sachin
+  decides when. Done: Sachin says to stop the pop-up.
+  _Origin: Filed 2026-12-25._
+- **P2 · open · With five cards required, the first You dashboard costs more than $0.30 from January.** Estimate from
+  measured costs: the first reading once about $0.10 ($0.18 from 1 January), plus five card readings about $0.08 ($0.16).
+  Not yet measured on the current code. Owner: Sachin decides (cheaper model for cards, or fewer cards read first).
+  Done: a real first dashboard is measured and is under $0.30.
+  _Origin: Filed 2026-12-25 with change log 28._
+- **P2 · open · Several digest builds run at once for one new account.** Kundli `8dd909f9` had three overlapping
+  (`digest_built` 06:57:38, 06:58:17, 06:58:47 UTC). No model cost, but wasted work and repeated invalidation. Owner:
+  reading-dev. Done: one digest build at a time per kundli, without losing rows that arrive while it runs.
+  _Origin: Filed 2026-12-25 while fixing the double build._
+- **P2 · open · The You reading repeats itself, states unknowns as fact, and served a broken sentence.** First reading
+  for kundli `8dd909f9` (26 Dec UTC; `technique_outputs` `self.v2.personalizer`), checks passed with no issues: headline
+  "A draining friction between daily friction and rest eases on 13 Jan 2027"; hero "A sharper peak of friction and
+  dispute breaks sooner"; 13 Jan 2027 repeated across most cards; "your field", "contract talks", "competitors" and past
+  events stated as fact for a person who skipped the wizard (the product rule is to confirm before predicting); body
+  card names joint stiffness and dryness. Owner: reading-dev (prompt, not word filters). Done: a fresh first reading
+  reads without these.
+  _Origin: Filed 2026-12-25 while reviewing a real first reading._
+
+## Filed 2026-12-25 and 2026-12-26 by the career reading session (kundli `75b0d618`)
+
+- [ ] **P2 · 2026-12-25 · `PL` names two different points.** For `75b0d618`, `arudhas.special_points` and `digest_point` `D1.PL` are Paka Lagna (Aries), while the facts file `special_lagnas.PL` is 71.053° Gemini, which is the varga row's Pranapada Lagna. A reader that takes `PL` from facts as Paka is wrong. Done: one of the two has its own id everywhere.
+- [ ] **P2 · 2026-12-25 · D9 and D10 have no house-count rows, and Ghati Lagna is missing from their point rows.** For `75b0d618` there is no `house_counts.d9` or `house_counts.d10` (so no houses counted from Arudha Lagna in D10), and `digest_point` has `GL` for D1 only; D9 and D10 Ghati Lagna exist only in `varga.dN`. Reading career by D10 needs both. Done: both rows pulled and `D9.GL`, `D10.GL` in the digest.
+- [ ] **P2 · 2026-12-25 · No stored answer to "which signs aspect this sign".** `aspects.dN.rasi_drishti` runs planet to sign, so an empty dasha sign's aspect on A10, Ghati Lagna or Arudha Lagna cannot be read, and Node may not derive it. Rasi dashas are judged by exactly this. Done: the adapter exports sign-to-sign aspects per chart.
+- [ ] **P2 · 2026-12-25 · Viparita Raja yoga differs between stored records.** For `75b0d618` the facts row and digest list "lord of 12 in 6" (Mars) while the raw D1 `vipareetha_raja_yoga` is false. Related to the `yoga.py` harsha/sarala/vimala convention item dated 2026-11-27. Done: one rule, one answer.
+- [ ] **P2 · 2026-12-25 · D5 Mercury: debility stored as cancelled (rules 1 and 5) while `neecha_bhanga_raja_yoga` is false for the same chart.** The yoga note says only rules 1-3 of 5 are checked, and rule 1 is met. Same family as the D10 Venus item dated 2026-12-18. Done: the yoga row and the five-test block agree or state their basis.
+- [ ] **P3 · 2026-12-25 · `avasthas.d10` carries D1 places in its `lunar_astro` block** (Venus shown in Leo, house 9; Jupiter in Aries, house 5, for `75b0d618`). Label the block as D1 or drop it from varga rows.
+- [ ] **P3 · 2026-12-25 · `dasha.chara` holds two zero-length level-1 periods** (Leo and Virgo, both 2057-09-06 to 2057-09-06) for `75b0d618`. `dasha.paryaaya` has the same fault (Pisces 2050-09-06, Leo 2060-09-06, and one each in 1985 and 2125), as does `dasha.varnada` (Taurus, 1975). Skip them on export or mark them.
+- [ ] **P3 · 2026-12-25 · Shared sky daily rows do not record their hour.** `transit_range_skies` `rows[]` carry a date and no time. Comparing them with `day_tables` star start times puts them at local midnight, so the Moon's sign on a row can be wrong for working hours (the sign changes during the day on many dates). Readers must use `ingresses[]` with its time. Done: the row stores its instant, or the reader notes say midnight.
+- [ ] **P2 · 2026-12-25 · Monthly double-transit rows merge two signs when a planet changes sign in the month.** For `75b0d618`, the 2025–2035 overlay's January 2027 row gives Jupiter's houses as the Leo set and the Cancer set together (Jupiter changes sign on 24 Jan), so it reads "both on houses 1 and 4". They never hold at once: house 1 before the 24th, house 4 after. Any reader of the monthly rows can overstate a double transit. Related to the empty `double_transit` items for the newer range rows. Done: rows split at the sign change, or carry the dates each house holds. [engine]
+- [ ] **P2 · 2026-12-25 · Tajika Ithasala stored between planets in neighbouring signs.** Sumit's (`75b0d618`) 2026 solar return stores Ithasala for Sun-Jupiter (as complete) and Moon-Jupiter while Jupiter is in house 7, the Sun in 8 and the Moon in 6. The repo's rule note says 2nd/12th places form no Tajika aspect (`docs/deep-research/tajika-prashna-muhurta/tajika-aspects-deeptamsha.md`). Readers should give these no weight. Related to the unverified Tajaka yogas item dated 2026-11-27. Done: the rule is settled and the rows follow it. [engine]
+- [ ] **P3 · 2026-12-25 · Station days differ by one day between the shared sky rows and the day tables.** For San Jose 2027, Mars retrograde (10 Jan), Mercury retrograde (9 Feb) and Mercury direct (3 Mar) flip a day apart in `transit_range_skies` rows and `day_tables` `motion`. Found by the sheet check of the January to March 2027 job-search reading of `75b0d618`. Done: both use the same instant, or the reader notes say which to trust.
+- [ ] **P3 · 2026-12-25 · Job-search scenario rows in doc 47 section 3.4a have no classical source and two conflicts.** The rows for sending an application, interviewing and signing are the project's own synthesis; the Mercury-retrograde avoid has no classical source in the notes; the rows favour Abhijit although `deep-research/tajika-prashna-muhurta/abhijit-and-day-muhurtas.md` excludes it on Wednesday; and the section cites B.V. Raman, whom `muhurta-events.md` marks as not read. Done: each row carries its source type, and the Wednesday exclusion is applied.
+- [ ] **P3 · 2026-12-25 · The Tithi Pravesha note credits the weekday year lord to P.V.R. Narasimha Rao.** His own paper (`pp_tp.pdf`) makes the hora lord the lord of the year. Rule table row 1 of `deep-research/dashas-other-and-annual/tithi-pravesha-chart-and-year-lord.md` now carries a note; the row itself still needs a primary source for the weekday rule.
+
+- **P3 · open · The blind career suite (`docs/techniques/career-blind/`) differs between `develop` and the
+  `feat/self-foundation-server` checkout.** `develop` tracks `00`–`09`, `11-reproduction-blueprint-…` and `12`, and its
+  `docs/techniques/README.md` lists those twelve. The checkout holds fourteen untracked files with a different `11`
+  (`11-career-money-adaptive-blind-engine.md`) plus `10-career-addon-adapters-…` and `13-career-weather-system-prompt-…`.
+  Cross-references break on one side or the other: the checkout's `11` cites
+  `10-stage7-personalization-and-humanizing-agent-technique.md` (nowhere); `12` cites the reproduction blueprint `11`
+  (absent in the checkout). Contradictions inside the suite: `09` says `planned`, the checkout's `11` says `built`; `07`
+  and `12` use W01–W56 for the horizon, `09` W01–W57; `12` §2.1 allows `lat`, `lon` and birth date and time from
+  `kundlis`, the checkout's `11` says never select `lat`/`lon`. Owner: docs. Done: one set of files on `develop`, the
+  index lists all of them, every reference resolves, the three contradictions are settled.
+  _Origin: Filed 2026-12-26 while documenting the career reading DAG (`docs/system-prompt/career/`)._
+- **P3 · open · Doc trees untracked in the `feat/self-foundation-server` checkout and absent from `develop`.**
+  `docs/system-prompt/planning/` (the canonical prompt workspace, 7 core files and 6 aspect blueprints),
+  `docs/reading-preparations/`, `docs/briefs/`, and `docs/change-log/` files `00`–`22`, `24` and `README.md` (which names
+  a `LOG.md` master ledger that exists nowhere; `develop` holds change-log rows 23 and 25–31 only). Owner: Sachin decides
+  (commit or discard each). Done: each tree is committed or removed; `LOG.md` exists or the README is corrected.
+  _Origin: Filed 2026-12-26 while committing the career reading DAG docs._
+- **P2 · open · The engine-name prohibition is not in every runtime system prompt.** `SOUL.md` §1 says the rule is inside the
+  system prompts sent to every agent. It is in `src/reading/prompts/persona.md`, `method.md`, `oracle/system.md`,
+  `common/reader-system.md`, `cards/oracle.md`, `cards/now.md` and the clarify prompt, but not in `readers/_shared.md`,
+  `synth.md` or the Self personalizers (`personalizer/self.md`, `self-v3.md`). The code backstops (`scrubEngineNames` in
+  `src/reading/oracle/flow.ts`, `redactEngineText` in `src/reading/self/v2/personalizerValidate.ts`) redact output, so no
+  leak is known. Owner: reading-dev. Done: the sentence in each prompt, or `SOUL.md` §1 reworded to name the backstops.
+  _Origin: Filed 2026-12-26 from a read-only prompt inventory (`docs/system-prompt/career/03`)._
+
+## Filed 2026-12-26 by the panchang and calendar-apps research (`docs/deep-research/panchang-calendar-apps/`)
+
+Code read only (PyJHora engine and PyJHora server adapter at tag `v1.4.5`, AdAstra API at `origin/develop` 2004fc8);
+nothing was run. Where an item says "reference day", the engine's formula was worked by hand from the sunrise and
+sunset on Drik Panchang's page for New York, Tuesday 22 Dec 2026 (doc 02 §3.3); an engine run for that date should
+confirm each before any change. Layer named on each item. Details and line numbers: doc
+`02-panchang-computation-and-engine-inventory.md`.
+
+- **P1 · built on `feat/happy-hours`, not deployed (phone location and about 80 cities; delete when live) · AdAstra API · One day table per time zone: windows are up to about an hour off for people away from the
+  reference city.** `day_tables` holds five reference places (`LUCKY_REFERENCE_PLACES`, default New York, Chicago, Denver,
+  San Jose, Pune) and `setPlace` accepts only one of those keys (`src/reading/luckyTimes/service.ts:91-100`). Every
+  window except the tithi, star, yoga and karana change times is cut from the local sunrise and sunset. Sized with a
+  NOAA approximation for 21 Dec 2026: Kolkata's sunrise is 50 min and its sunset 66 min before Pune's (Monday Rahu kalam
+  07:33–08:53 against 08:25–09:47, 28 minutes of overlap); Detroit's sunrise is 41 min after New York's; Miami's day is
+  76 min longer than New York's (doc 02 §2.2). Owner: lucky / reading-dev. Done: day tables are pulled and keyed per
+  city (or per rounded latitude and longitude) for the person's own place, and a reference-city table is never shown as
+  the person's.
+- **P2 · open · AdAstra API · Stored day tables are not re-pulled when the engine's `muhurta` version changes.**
+  `prepullUniversalDayTables` and `pullDayTables` (`src/reading/luckyTimes/service.ts:155-231`) fetch only missing
+  dates and never compare `calc_version`; rows stored before an engine release keep the old content until
+  `scripts/pull-day-tables.ts` is run by hand for the range. Owner: lucky. Done: a stored row whose `calc_version`
+  differs from the catalog's is refetched (or the release checklist names the re-pull and it is recorded).
+- **P2 · open · AdAstra API · Five served day blocks are read by no code: `choghadiya`, `panchaka`, `godhuli`,
+  `vijaya_day` / `vijaya_night`, `nishita`.** No file under `src/` names them (`luckyTimes/scenarios.ts:5` says the
+  choghadiya clauses "wait for the next pass"). Owner: lucky. Done: each is read by the board or the chat reader, or
+  the decision not to use it is written down.
+- **P2 · open · AdAstra API · The chat has no path to the day table.** A typed question about a time today ("is 3 pm all
+  right to sign?") cannot reach `day_tables` or the overlay: the Lucky scenario rows select on `boards: ['lucky']`
+  only and `muhurta` / `daily_grade` have no chat fetcher. Owner: reading-dev. Done: a deterministic day-table reader
+  the chat can call for a place and a date range (doc `01-free-calendar-apps-offering-users-and-questions.md`, the
+  question catalogue), with no astrology in Node.
+- **P2 · open · PyJHora server adapter (docs) · `docs/daily-types.md` is behind the code.** At `v1.4.5` the `muhurta` day
+  also carries `yogas[]`, `karanas[]`, `choghadiya[]`, `panchaka[]`, `planet_motion` and `tithi.group` /
+  `nakshatra.group` (`daily_export.py:591-651`), none of which is in the doc; `docs/API.md` does not mention `muhurta`.
+  Owner: engine lane. Done: both docs describe every served field, with the choghadiya and panchaka schemes named.
+- **P2 · open · PyJHora engine function, fix in the adapter · `panchaka_rahitha` gives a different class from the
+  published table in every window of the reference day.** `drik.py:3115-3129` at `v1.4.5`, served as `panchaka`.
+  (a) It adds 1 to a tithi number that is already 1 to 30 (`tithi(jd, place)[0] + 1`): Drik Panchang's fifteen rows
+  for the reference day are all reproduced by tithi + star + weekday + rising sign mod 9 with the plain tithi
+  (14 + 4 + 3 + 9 = 30, remainder 3, Good, for the Sagittarius window), and the engine's sum is one more (remainder 4,
+  Raja). (b) It reads the tithi, star and weekday once at the cast instant, so the rows Drik re-scores when the star
+  (21:26) or the tithi (00:17) changes cannot appear. (c) Its twelve windows start at the sign rising at noon
+  (`udhaya_lagna_muhurtha`, `:3087-3103`), so a date's row runs noon to noon, not sunrise to sunrise. No AdAstra API
+  code reads the field, so nobody has been shown it. Owner: engine lane (no engine edit; the adapter scores each
+  window itself). Done: an engine run for 2026-12-22 New York confirms (a) to (c); the adapter's rows equal the
+  published fifteen; the field is renamed as the P1 above asks.
+- **P2 · open · PyJHora engine function, fix in the adapter · Tuesday's night dur muhurta is given a day muhurta's
+  length.** `drik.py:1343-1344` at `v1.4.5`: the second Tuesday window starts from sunset with the night length but ends
+  `day_dur * 0.8 / 12` later. Reference day: Drik Panchang prints 22:26–23:25 (the seventh night muhurta, 59 min);
+  the formula gives 22:26–23:03. The AdAstra API reads `durmuhurtam` as an avoid band (`luckyTimes/windows.ts`), so on
+  Tuesdays that band ends early by the difference between a night and a day muhurta (nil at the equinox, 22 min in
+  New York in late December). Owner: engine lane. Done: the adapter ends the night window one night muhurta after its
+  start; a Tuesday test at a high-latitude place in winter.
+- **P3 · open · PyJHora engine function, fix in the adapter · The served `vijaya_day` is the Abhijit span, and `godhuli`
+  differs from the published window.** `drik.py:3032-3039`: noon ± one day ghati is exactly 7/15 to 8/15 of the day.
+  Reference day: Drik Panchang's Vijaya is the 11th day muhurta, 13:27–14:04; the formula gives 11:36–12:13. Godhuli
+  (`:3012-3017`): the formula gives 16:23–16:47, Drik Panchang 16:29–16:59. Neither field is read by the AdAstra API.
+  Owner: engine lane. Done: the definitions are chosen with a source and the adapter serves them, or the fields are
+  dropped.
+- **P3 · open · PyJHora engine function (not served) · `pushkara_yoga` picks the tri pushkara times with the dwi
+  pushkara test.** `drik.py:3269` at `v1.4.5` uses `chkn11` where the tri branch should read its own flag. Owner:
+  engine lane. Done: checked against a published day before the function is served.
+- **P3 · open · PyJHora engine · `moonrise` / `moonset` use the old rise flags (centre of the disc), unlike the served
+  sunrise (upper limb with refraction, E8).** `drik.py:459-493` at `v1.4.5`. Owner: engine lane. Done: the convention is
+  chosen and a date with no moonrise returns null before either is served.
+- **P3 · open · Verification · The engine's sunrise has not been compared with a published almanac since E8 (v1.1.0).**
+  Doc 47 §9a's comparison (3 to 6 minutes apart) predates the change. Owner: lucky. Done: one day at the five places
+  re-run with `scripts/check-day-tables.ts`.
+
+## Filed 2026-12-26 by the Happy Hours build (`docs/happy-hours/02`)
+
+- **P1 · open · Release order.** The new screens need the new server; month names, moonrise and Bhadra spans need engine
+  `v1.5.0`; stored `day_tables` rows must then be pulled again (`scripts/pull-day-tables.ts`). Order: engine, server,
+  re-pull, web. The server works on `v1.4.5` rows meanwhile, without those fields. Owner: deploy session, on Sachin's yes.
+- **P1 · resolved on `feat/happy-hours-wp1-ai` (WP1.7) · Verses unchecked.** Audited `src/reading/luckyTimes/rules.ts` and `significance.ts` against *Muhurta Chintamani* (ch. 1 & ch. 2) and B.V. Raman's *Muhurta*; regional practices without a direct verse carry explicit `"by custom"` attributions (`docs/happy-hours/04-wp1-verification-report.md` §5).
+- **P2 · open · Strict days.** With every personal rule applied, about ten of thirty days hold a clear time for the test
+  birth. Sachin to confirm that Chandrashtama and an adverse Tara should close the whole day (`HAPPY_HOURS_CHANDRASHTAMA_MODE=strict` default in `src/config/env.ts`). Owner: Sachin.
+- **P2 · built on `feat/happy-hours-wp1-ai` (WP1.3), pending test run · Birth time unknown.** Additive `birth_time_certainty` column, Moon boundary check (`moonBoundaryFor`), `sanitizePersonalDay`, and Wireframe 9 UI implemented; deferred tests queued below.
+- **P2 · built on `feat/happy-hours-wp1-ai` (WP1.4), pending test run · "How did it go?"** Owner-only `life_events` (`category: 'muhurta_beginning'`) ledger + asked-once `FollowUpCard` implemented; deferred tests queued below.
+- **P3 · measured locally (WP1.5), staging cold-start pending · New place, first visit.** Timed locally (`austin` 1d `0.833 s`, 30d `13.894 s`; `san_jose` 31d `31.478 s`; `pune` 31d `33.529 s`; `daily_grade` 30d `0.799 s`); `> 5 s` progress UI added in `LuckyTimesPage.tsx`. Re-verify on live Lambda in WP2 Stage 2.3.
+
+---
+
+## Deferred Pre-Release Verification & Test Execution (Enhanced WP1)
+
+Filed 2026-12-27 by the Enhanced WP1 verification & build swarm (`feat/happy-hours-wp1-ai`). Heavy test suites, database migrations, and Playwright E2E runs were intentionally deferred from WP1 implementation and **must pass before merging into `develop` or starting WP2 release** (`docs/happy-hours/05-wp2-release-plan.md`).
+
+### P1 · Blocks `develop` Merge & WP2 Release
+
+- **P1 · open · `server-happy-hours-wp1` · `evals/fixtures/day-tables/panchang-v5/` referenced by `panchang.test.ts` is missing from git on `develop`.**
+  - **What is wrong:** `tests/unit/reading/luckyTimes/panchang.test.ts:13-15` reads `evals/fixtures/day-tables/panchang-v5/near-san-jose.json` and `grade-made-up-birth.json`, which do not exist on `develop` or `feat/happy-hours-wp1-ai` (only `evals/fixtures/day-tables/sanjose/2026-11.json`, `evals/fixtures/day-tables/drik-reference-2026-11-05.json`, and web's `src/pages/lucky/panchang.fixture.json` are tracked).
+  - **Owner:** lucky / reading-dev.
+  - **Done:** Restore/commit `evals/fixtures/day-tables/panchang-v5/{near-san-jose,grade-made-up-birth}.json` (or update `panchang.test.ts` to tracked fixtures) and pass `npx.cmd vitest run tests/unit/reading/luckyTimes`.
+- **P1 · open · `radha-happy-hours-wp1` · Deferred engine pytest runs (`WP1.1`).**
+  - **Finding:** Bare `python -m pytest -q` fails collection after `310.88s` with 2 `SystemExit: 0` errors on legacy PyQt GUI launchers `src/jhora/tests/test_ui.py` and `tests/test_ui.py` (`task-105.log`). Always exclude both GUI scripts in headless runs.
+  - **Commands to run in `C:/Users/Owner/Documents/work/wt/radha-happy-hours-wp1`:**
+    1. `C:/Users/Owner/Documents/work/AIAstra_Radha/.venv/Scripts/python.exe -m pytest --ignore=src/jhora/tests/test_ui.py --ignore=tests/test_ui.py -q`
+    2. `C:/Users/Owner/Documents/work/AIAstra_Radha/.venv/Scripts/python.exe -m pytest src/jhora/tests/test_v150_panchang_day.py -v`
+  - **Done:** Both commands exit 0 (or any unrelated legacy failures are triaged and documented in `docs/happy-hours/04-wp1-verification-report.md`).
+- **P1 · open · `server-happy-hours-wp1` · Deferred Server Vitest suites (`WP1.3`, `WP1.4`, Copilot, Registry & SQL allowlist).**
+  - **Commands to run in `C:/Users/Owner/Documents/work/wt/server-happy-hours-wp1`:**
+    1. `npx.cmd vitest run tests/unit/reading/happyHours`
+    2. `npx.cmd vitest run tests/unit/reading/luckyTimes` *(after resolving `panchang-v5` fixture above)*
+    3. `npx.cmd vitest run tests/unit/techniques/contracts.test.ts tests/unit/techniques/summaries.test.ts tests/unit/techniques/catalog.test.ts tests/unit/techniques/piecesDoc.test.ts tests/unit/rawSqlAllowList.test.ts`
+  - **Done:** All suites pass offline with `0` paid LLM calls (`firstRunJourney.test.ts` and `copilotEval.test.ts` green).
+- **P1 · open · `web-happy-hours-wp1` · Deferred Web Vitest & Playwright E2E screenshot verification.**
+  - **Commands to run in `C:/Users/Owner/Documents/work/wt/web-happy-hours-wp1`:**
+    1. `npx.cmd vitest run src/pages/lucky`
+    2. `npx.cmd playwright test --config e2e/playwright.config.ts e2e/lucky-times.spec.ts` *(generates `375`, `820`, and `1280` light & dark screenshots)*
+  - **Done:** Unit and Playwright tests pass; screenshots show zero AskBar clipping, clean typography, and Wireframes 8–11 approved by Sachin.
+- **P1 · open · `AIAstra_Server` · Apply migration `20261227100000_birth_time_certainty` and refresh shared Prisma client (WP2 Stage 2.2).**
+  - **Commands (after `--no-ff` merge to `develop`, via Haiku for `prisma generate`):**
+    1. `npx.cmd prisma migrate deploy`
+    2. `npx.cmd prisma generate` *(run in main checkout `C:/Users/Owner/Documents/work/AIAstra_Server` so shared `node_modules/.prisma` stays in sync)*
+    3. `npx.cmd prisma migrate status`
+  - **Done:** Migration applied cleanly with `birth_time_certainty` live on `auth` before deploying `aiastra-server-api`.
+
+### P2 · Pre-Release Manual Verification Sign-Offs
+
+- **P2 · open · `WP1.2` Published Panchang cross-check sign-off.** Compare the captured 31-day `san_jose` and `pune` adapter outputs (`wp1_engine_audit.json`) on target dates (`2026-12-29`, `2026-12-30`, `2027-01-07`, `2027-01-19`, `2027-01-21`, `2027-01-22`, `2027-01-25`) against published Drik Panchang / Rashtriya Panchang pages (`<= 1 min` windows, `<= 3 min` tithi/nakshatra ends) before tagging `AIAstra_Radha` `v1.5.0`.
+- **P2 · open · `WP1.6` Cross-device manual microphone verification.** Execute the Desktop Chrome, Android Chrome, and iOS Safari checklist in `docs/happy-hours/04-wp1-verification-report.md` §4 during WP2 Stage 2.3 staging verification.

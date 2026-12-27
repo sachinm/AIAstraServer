@@ -15,13 +15,15 @@ import { getKundliSyncLeaseMs, getPipelineRequiredDashas, isReadingPrepEnabled }
 import { queueLog, queueLogError } from '../../lib/queueLogger.js';
 import type { ChartDataType } from '../chartData/catalog.js';
 import { loadRegistrationPlan } from '../chartData/registration.js';
+import { safeErrorText } from '../chartData/dbWriter.js';
 import { isMissingTable, parseKey } from '../chartData/store.js';
 import { chartDataDeps } from '../chartData/tool.js';
 import { ACTIVATION_YEARS_AHEAD } from '../digest/activation.js';
 import { annualSetKeys } from '../digest/annualSet.js';
 import { parseApplicability } from '../self/clock.js';
-import { buildManifest, gapsOf, verdictOf, type ActivationSpan, type Gap, type ItemState, type ManifestInput, type ManifestItem, type StoredStatusRow, type Verdict } from './manifest.js';
-import { STAGE_LINES, type PipelineStage, type PipelineView } from './types.js';
+import { buildManifest, gapsOf, registrationRowsVerdict, verdictOf, type ActivationSpan, type Gap, type ItemState, type ManifestInput, type ManifestItem, type StoredStatusRow, type Verdict } from './manifest.js';
+import { isSyncRetrying, STAGE_LINES, withInactive, type PipelineStage, type PipelineView } from './types.js';
+import type { PrepJobCounts } from '../prep/queue.js';
 
 export interface PipelineContext {
   digestStatus: string | null;
@@ -33,6 +35,10 @@ export interface PipelineContext {
   syncFailed: boolean;
   /** READING_PREP=1: after the chart is ready the stage is `preparing` until the queue (phase 2) moves it on */
   prep?: boolean;
+  /** READING_PREP=1: the chart's preparation jobs (src/reading/prep/queue.ts); `ready` when every one is settled */
+  prepJobs?: PrepJobCounts | null;
+  /** the account is inactive (`auth.is_active = false`): every sweep skips it, so an unfinished chart is `inactive` */
+  inactive?: boolean;
 }
 
 export interface PipelineStatus {
@@ -48,15 +54,20 @@ export interface PipelineStatus {
 
 const STATES: readonly ItemState[] = ['ok', 'missing', 'fetching', 'waiting', 'retrying', 'gap', 'filling'];
 
-/** The stage, from the items and the chart's own state. */
+/** The stage, from the items and the chart's own state; an inactive account's unfinished chart is `inactive`. */
 export function stageOf(items: readonly ManifestItem[], c: PipelineContext): PipelineStage {
+  return withInactive(activeStageOf(items, c), c.inactive);
+}
+
+function activeStageOf(items: readonly ManifestItem[], c: PipelineContext): PipelineStage {
   const req = items.filter((x) => x.required);
   if (!c.anyRows && !c.leaseHeld) return c.syncFailed ? 'blocked' : 'registered';
   if (req.some((x) => x.state === 'missing' || x.state === 'fetching')) return c.syncFailed && !c.leaseHeld ? 'blocked' : 'pulling';
   if (req.some((x) => x.state === 'retrying' || x.state === 'gap')) return 'blocked';
   if (c.digestStatus === 'building') return 'chart_ready';
   if (c.digestStatus !== 'ready' || req.some((x) => x.state === 'waiting')) return 'checking';
-  return c.prep ? 'preparing' : 'ready';
+  if (!c.prep) return 'ready';
+  return c.prepJobs?.allSettled ? 'ready' : 'preparing';
 }
 
 /** PURE. The manifest, its verdicts, gaps, counts and the stage. */
@@ -66,13 +77,16 @@ export function computePipeline(input: ManifestInput, c: PipelineContext): Pipel
   for (const x of items) counts[x.state] += 1;
   // progress counts what is meant to arrive now; optional items still filling in behind are left out
   const counted = items.filter((x) => x.state !== 'filling');
+  const stage = stageOf(items, c);
+  // READING_PREP=1 (doc 11 §4.8): once the chart is ready, progress is the preparation jobs
+  const jobs = c.prep && c.prepJobs && (stage === 'preparing' || stage === 'ready') ? c.prepJobs : null;
   return {
-    stage: stageOf(items, c),
+    stage,
     verdict: verdictOf(items),
     verdicts: { chat: verdictOf(items, 'chat'), pass1: verdictOf(items, 'pass1') },
     gaps: gapsOf(items),
-    done: counted.filter((x) => x.state === 'ok' || x.state === 'gap').length,
-    total: counted.length,
+    done: jobs ? jobs.settled : counted.filter((x) => x.state === 'ok' || x.state === 'gap').length,
+    total: jobs ? jobs.total : counted.length,
     counts,
     items,
   };
@@ -118,9 +132,9 @@ async function defaultClockSet(prisma: PrismaClient, kundliId: string): Promise<
 
 /** Everything the manifest reads, from the stored rows. Null when the chart does not exist. Throws on a failed read. */
 export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, now: Date, deps: PipelineLoadDeps = {}): Promise<{ input: ManifestInput; context: PipelineContext } | null> {
-  const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { digest_status: true, queue_started_at: true, last_sync_error: true } });
+  const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { user_id: true, digest_status: true, queue_started_at: true, last_sync_error: true } });
   if (!kundli) return null;
-  const [plan, rows, failed, appRow] = await Promise.all([
+  const [plan, rows, failed, appRow, account] = await Promise.all([
     deps.plan ? deps.plan() : loadRegistrationPlan(chartDataDeps(prisma), now.getTime()),
     prisma.kundliData.findMany({
       where: { kundli_id: kundliId, ayanamsa },
@@ -129,6 +143,15 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
     // the failure count lives in the (sealed) error of failed rows only
     prisma.kundliData.findMany({ where: { kundli_id: kundliId, ayanamsa, status: 'failed' }, select: { data_type: true, variant: true, error: true } }),
     prisma.kundliData.findFirst({ where: { kundli_id: kundliId, data_type: 'dasha.applicable', variant: '', ayanamsa, status: 'ready' }, select: { payload: true } }),
+    // doc 14 §3: the sweeps skip inactive accounts; the status says so instead of `pulling`. An account that cannot be
+    // read counts as active (today's stages).
+    (async () => {
+      try {
+        return await prisma.auth.findUnique({ where: { id: kundli.user_id }, select: { is_active: true } });
+      } catch {
+        return null;
+      }
+    })(),
   ]);
   const errors = new Map(failed.map((r) => [`${r.data_type}|${r.variant}`, r.error]));
   const stored: StoredStatusRow[] = rows.map((r) => ({
@@ -172,10 +195,27 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
       digestStatus: kundli.digest_status,
       leaseHeld: leaseAt != null && now.getTime() - leaseAt <= getKundliSyncLeaseMs(),
       anyRows: rows.length > 0,
-      syncFailed: Boolean(kundli.last_sync_error),
+      // a pull the worker is still retrying (doc 14 §3) is not a failure yet: the chart stays `pulling`
+      syncFailed: Boolean(kundli.last_sync_error) && !isSyncRetrying(kundli.last_sync_error),
       prep: isReadingPrepEnabled(),
+      inactive: account?.is_active === false,
     },
   };
+}
+
+/**
+ * The verdict of the chart's registration rows (manifest kinds `row` and `applicable`) from the stored rows: the digest
+ * is queued only when it is `complete` or `complete_with_gaps` (doc 14 §3), never because a pull reported nothing left.
+ * Never throws: null when the chart is gone or a read failed (the caller then does not queue).
+ */
+export async function loadRegistrationRowsVerdict(prisma: PrismaClient, kundliId: string, now: Date = new Date(), deps: PipelineLoadDeps = {}): Promise<Verdict | null> {
+  try {
+    const loaded = await loadPipelineInput(prisma, kundliId, now, deps);
+    return loaded ? registrationRowsVerdict(buildManifest(loaded.input)) : null;
+  } catch (e) {
+    queueLogError({ event: 'kundli_rows_verdict_failed', kundli_id: kundliId, error: safeErrorText(e, 200) });
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -242,16 +282,56 @@ export async function writePipelineRow(prisma: PrismaClient, kundliId: string, s
 }
 
 /**
- * Recompute the chart's status from the stored rows and store it. Called at the end of every sync, digest and clock run.
- * Never throws; null when the chart is gone or a read failed (logged).
+ * READING_PREP=1 only (doc 11 §4.3): the queue's part of a recompute. `jobs` writes the chart's jobs when missing and
+ * returns their counts (null when they cannot be read: M57 not applied); `kick` sends the `reading-prep` event.
  */
-export async function recomputePipeline(prisma: PrismaClient, kundliId: string, opts: { now?: Date; trigger: 'sync' | 'digest' | 'clock' | 'script'; deps?: PipelineLoadDeps }): Promise<PipelineStatus | null> {
+export interface PrepHook {
+  jobs: (prisma: PrismaClient, kundliId: string, now: Date) => Promise<PrepJobCounts | null>;
+  kick: (prisma: PrismaClient, kundliId: string) => Promise<unknown>;
+}
+
+const defaultPrepHook: PrepHook = {
+  async jobs(prisma, kundliId, now) {
+    try {
+      const q = await import('../prep/queue.js');
+      await q.ensurePrepJobs(prisma, kundliId);
+      return q.countJobs(await q.readPrepJobs(prisma, kundliId), now);
+    } catch (e) {
+      queueLogError({ event: 'reading_prep_jobs_unreadable', kundli_id: kundliId, error: (e as Error).message?.slice(0, 200) });
+      return null;
+    }
+  },
+  async kick(prisma, kundliId) {
+    const d = await import('../prep/dispatch.js');
+    return d.scheduleReadingPrep(prisma, kundliId);
+  },
+};
+
+export type PipelineTrigger = 'sync' | 'digest' | 'clock' | 'script' | 'prep';
+
+/**
+ * Recompute the chart's status from the stored rows and store it. Called at the end of every sync, digest and clock run,
+ * and (READING_PREP=1) at the end of every preparation run. With READING_PREP=1 a chart that is ready gets its
+ * preparation jobs written here (doc 11 §4.3: "All jobs are written when the chart becomes ready"), its stage is
+ * `preparing` until every job is settled, then `ready`, and its progress is the jobs; when a job is runnable the
+ * `reading-prep` event is sent (not from a preparation run's own recompute: it re-invokes itself). With READING_PREP=0
+ * nothing here touches the queue. Never throws; null when the chart is gone or a read failed (logged).
+ */
+export async function recomputePipeline(prisma: PrismaClient, kundliId: string, opts: { now?: Date; trigger: PipelineTrigger; deps?: PipelineLoadDeps; prep?: PrepHook }): Promise<PipelineStatus | null> {
   const now = opts.now ?? new Date();
   try {
     const loaded = await loadPipelineInput(prisma, kundliId, now, opts.deps);
     if (!loaded) return null;
-    const s = computePipeline(loaded.input, loaded.context);
+    let s = computePipeline(loaded.input, loaded.context);
+    let jobs: PrepJobCounts | null = null;
+    if (loaded.context.prep && s.stage === 'preparing') {
+      jobs = await (opts.prep ?? defaultPrepHook).jobs(prisma, kundliId, now);
+      s = computePipeline(loaded.input, { ...loaded.context, prepJobs: jobs });
+    }
     const stored = await writePipelineRow(prisma, kundliId, s, now);
+    if (jobs && s.stage === 'preparing' && jobs.runnable > 0 && opts.trigger !== 'prep') {
+      await (opts.prep ?? defaultPrepHook).kick(prisma, kundliId).catch((e: Error) => queueLogError({ event: 'reading_prep_kick_failed', kundli_id: kundliId, error: e.message?.slice(0, 200) }));
+    }
     queueLog({
       event: 'kundli_pipeline',
       kundli_id: kundliId,

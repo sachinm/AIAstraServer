@@ -22,6 +22,7 @@ const CALL_SITES = [
   // the family readers' withAgentRun moved out of self/v2/build.ts (plan "retire the v2 Self reading", step 1)
   'src/reading/families/run.ts',
   'src/reading/self/sub/index.ts',
+  'src/reading/happyHours/copilot.ts',
 ];
 const PERSONAL = /email|name|birth|dob|place|lat|lon|question/i;
 

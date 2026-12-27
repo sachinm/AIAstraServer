@@ -224,6 +224,46 @@ export function getKundliSyncLeaseMs(): number {
   return getKundliSyncMaxMs() + 3 * 60_000;
 }
 
+/**
+ * Waits (ms) between tries of a chart-data database write that failed with a passing database error (pool timeout,
+ * connection dropped, "service temporarily unavailable"; src/reading/chartData/dbWriter.ts). One try more than there
+ * are waits. CHART_DATA_DB_RETRY_MS, comma-separated, each 50–60000, at most 8; default 500,2000,5000,10000.
+ */
+export function getChartDataDbRetryDelaysMs(): number[] {
+  const list = listEnv('CHART_DATA_DB_RETRY_MS', ['500', '2000', '5000', '10000'])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 50 && n <= 60_000)
+    .map(Math.round)
+    .slice(0, 8);
+  return list.length ? list : [500, 2000, 5000, 10000];
+}
+
+/**
+ * A sync run whose engine pull threw (doc 14 §3 "Fixes found by today's test") re-invokes itself at most this many
+ * times in a row before leaving the chart to the 15-minute sweep. KUNDLI_SYNC_RETRY_MAX (0–10), default 5.
+ */
+export function getKundliSyncRetryMax(): number {
+  return parseClampedIntEnv('KUNDLI_SYNC_RETRY_MAX', 5, 0, 10);
+}
+
+/**
+ * The wait before the re-invoke after the n-th failed pull in a row (n from 0): 10 s, 30 s, 60 s, 120 s, then 240 s.
+ * KUNDLI_SYNC_RETRY_BACKOFF_MS, comma-separated, each 0–300000; default 10000,30000,60000,120000,240000.
+ */
+export function getKundliSyncRetryBackoffMs(attempt: number): number {
+  const list = listEnv('KUNDLI_SYNC_RETRY_BACKOFF_MS', ['10000', '30000', '60000', '120000', '240000'])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0 && n <= 300_000);
+  const steps = list.length ? list : [10_000, 30_000, 60_000, 120_000, 240_000];
+  const i = Math.max(0, Math.min(Math.floor(attempt), steps.length - 1));
+  return Math.round(steps[i]!);
+}
+
+/** A `kundli_data` row left `fetching` longer than this is reset to `failed` by the sweep and asked again. KUNDLI_DATA_STUCK_FETCH_MIN (2–1440), default 10. */
+export function getKundliDataStuckFetchMs(): number {
+  return parseClampedIntEnv('KUNDLI_DATA_STUCK_FETCH_MIN', 10, 2, 1440) * 60_000;
+}
+
 /** Kundlis one `kundli-sync-sweep` event processes, oldest first, one after another. KUNDLI_SYNC_SWEEP_BATCH (1–50), default 5. */
 export function getKundliSyncSweepBatch(): number {
   const n = Number(process.env.KUNDLI_SYNC_SWEEP_BATCH);
@@ -1866,4 +1906,242 @@ export function getAnnualSpanYears(): number {
  */
 export function isAnnualTpAllVargas(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.ANNUAL_TP_ALL_VARGAS?.trim() === '1';
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The preparation queue (docs/techniques/11 rev 4 §4.3, §4.8, phase 2). Read only when READING_PREP=1.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Charts prepared at the same time across the fleet (`READING_PREP_CHARTS`, 1..20, default 2; a soft cap, §4.3). */
+export function getReadingPrepCharts(): number {
+  return parseClampedIntEnv('READING_PREP_CHARTS', 2, 1, 20);
+}
+
+/** Model calls in flight per chart (`READING_PREP_PARALLEL`, 1..32, default 12); 1 = strict sequence (open point B). */
+export function getReadingPrepParallel(): number {
+  return parseClampedIntEnv('READING_PREP_PARALLEL', 12, 1, 32);
+}
+
+/** Jobs of one chart run side by side in one invocation (`READING_PREP_JOBS`, 1..12, default 12); 1 = one at a time. */
+export function getReadingPrepJobs(): number {
+  return parseClampedIntEnv('READING_PREP_JOBS', 12, 1, 12);
+}
+
+/** Minutes of `preparing` after which the gate falls back to per dashboard (`READING_GATE_FALLBACK_MIN`, 1..240, default 15). */
+export function getReadingGateFallbackMin(): number {
+  return parseClampedIntEnv('READING_GATE_FALLBACK_MIN', 15, 1, 240);
+}
+
+/** Minutes one `reading-prep` invocation keeps claiming jobs (`READING_PREP_BUDGET_MIN`, 1..13, default 10 of the 15). */
+export function getReadingPrepBudgetMin(): number {
+  return parseClampedIntEnv('READING_PREP_BUDGET_MIN', 10, 1, 13);
+}
+
+/** Minutes a claimed job's lease holds (`READING_PREP_LEASE_MIN`, 2..30, default 5); a lapsed lease is requeued by the sweep. */
+export function getReadingPrepLeaseMin(): number {
+  return parseClampedIntEnv('READING_PREP_LEASE_MIN', 5, 2, 30);
+}
+
+/** Tries of one job before it is `failed` (`READING_PREP_ATTEMPTS`, 1..10, default 3). */
+export function getReadingPrepAttempts(): number {
+  return parseClampedIntEnv('READING_PREP_ATTEMPTS', 3, 1, 10);
+}
+
+/** Minutes before a `failed` job is tried again (`READING_PREP_FAILED_RETRY_MIN`, 5..1440, default 30). */
+export function getReadingPrepFailedRetryMin(): number {
+  return parseClampedIntEnv('READING_PREP_FAILED_RETRY_MIN', 30, 5, 1440);
+}
+
+/**
+ * The houses and charts each board's slice of engine rows is selected by (doc 11 §4.3 jobs 2–4; §4.5 fault 1): the
+ * digest's own house, planet and yoga rows for these house numbers in these charts, nothing graded or computed. Env
+ * `PREP_SLICE_<BOARD>_HOUSES` and `PREP_SLICE_<BOARD>_VARGAS` (comma lists). Defaults are the houses and charts the Love
+ * and Work boards read today (`area/love.ts`, `area/work.ts`), restated here as configuration so `prep/` imports neither.
+ */
+export function getPrepBoardSliceSpec(board: 'love' | 'work'): { houses: number[]; vargas: string[] } {
+  const DEFAULTS = {
+    love: { houses: ['7', '5', '11', '2', '4', '8', '12'], vargas: ['D1', 'D9', 'D7'] },
+    work: { houses: ['10', '6', '1', '2', '11', '3', '7', '9', '12'], vargas: ['D1', 'D10', 'D9', 'D60'] },
+  } as const;
+  const key = board.toUpperCase();
+  const houses = listEnv(`PREP_SLICE_${key}_HOUSES`, DEFAULTS[board].houses)
+    .map(Number)
+    .filter((h) => Number.isInteger(h) && h >= 1 && h <= 12);
+  const vargas = listEnv(`PREP_SLICE_${key}_VARGAS`, DEFAULTS[board].vargas).filter((v) => /^D\d{1,3}$/.test(v));
+  return { houses: [...new Set(houses)], vargas: [...new Set(vargas)] };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Shared transit sky timezone aliasing & anti-crash backfill guardrails (M58).
+// Applies ONLY to horizon-independent planetary transits (`transit_range_skies`); sunrise-dependent `day_tables` and
+// local-lagna `transit_instants` always remain city-exact.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface TransitTimezoneCityAlias {
+  slug: string;
+  label: string;
+  lat: number;
+  lon: number;
+  aliases: string[];
+}
+
+export interface TransitTimezoneAlias {
+  tzId: string;
+  ianaTz: string;
+  utcOffsetHours: number;
+  canonicalPlace: { lat: number; lon: number; tz: number };
+  aliases: string[];
+  cities: TransitTimezoneCityAlias[];
+}
+
+const DEFAULT_TRANSIT_TIMEZONE_ALIASES: readonly TransitTimezoneAlias[] = [
+  {
+    tzId: 'in-ist',
+    ianaTz: 'Asia/Kolkata',
+    utcOffsetHours: 5.5,
+    canonicalPlace: { lat: 18.52, lon: 73.857, tz: 5.5 },
+    aliases: ['india', 'in-ist', 'ist', 'asia/kolkata', 'asia/calcutta'],
+    cities: [
+      {
+        slug: 'pune',
+        label: 'Pune, IN',
+        lat: 18.52,
+        lon: 73.857,
+        aliases: ['pune', 'pune, in', 'pune, india'],
+      },
+      {
+        slug: 'delhi',
+        label: 'Delhi, IN',
+        lat: 28.6139,
+        lon: 77.209,
+        aliases: ['delhi', 'new_delhi', 'new delhi', 'delhi, in', 'new delhi, in', 'delhi, india'],
+      },
+    ],
+  },
+];
+
+/**
+ * Env-driven timezone-to-canonical-sky mapping (`TRANSIT_TIMEZONE_ALIASES`, JSON array of `TransitTimezoneAlias`).
+ * Defaults to India IST (`Asia/Kolkata`, `UTC+5.5`, canonical anchor `18.52,73.86,5.5`) covering Pune and Delhi.
+ */
+export function getTransitTimezoneAliases(env: NodeJS.ProcessEnv = process.env): TransitTimezoneAlias[] {
+  const raw = env.TRANSIT_TIMEZONE_ALIASES?.trim();
+  if (!raw) return DEFAULT_TRANSIT_TIMEZONE_ALIASES.map((a) => ({ ...a, canonicalPlace: { ...a.canonicalPlace }, aliases: [...a.aliases], cities: a.cities.map((c) => ({ ...c, aliases: [...c.aliases] })) }));
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_TRANSIT_TIMEZONE_ALIASES.map((a) => ({ ...a, canonicalPlace: { ...a.canonicalPlace }, aliases: [...a.aliases], cities: a.cities.map((c) => ({ ...c, aliases: [...c.aliases] })) }));
+    const valid: TransitTimezoneAlias[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof item.tzId === 'string' &&
+        typeof item.ianaTz === 'string' &&
+        typeof item.utcOffsetHours === 'number' &&
+        Number.isFinite(item.utcOffsetHours) &&
+        item.canonicalPlace &&
+        typeof item.canonicalPlace.lat === 'number' &&
+        typeof item.canonicalPlace.lon === 'number' &&
+        typeof item.canonicalPlace.tz === 'number'
+      ) {
+        valid.push({
+          tzId: item.tzId.trim(),
+          ianaTz: item.ianaTz.trim(),
+          utcOffsetHours: item.utcOffsetHours,
+          canonicalPlace: {
+            lat: item.canonicalPlace.lat,
+            lon: item.canonicalPlace.lon,
+            tz: item.canonicalPlace.tz,
+          },
+          aliases: Array.isArray(item.aliases) ? item.aliases.map((s: unknown) => String(s).trim().toLowerCase()).filter(Boolean) : [],
+          cities: Array.isArray(item.cities)
+            ? item.cities
+                .filter((c: unknown) => c && typeof c === 'object' && typeof (c as TransitTimezoneCityAlias).slug === 'string')
+                .map((c: TransitTimezoneCityAlias) => ({
+                  slug: c.slug.trim().toLowerCase(),
+                  label: typeof c.label === 'string' ? c.label.trim() : c.slug.trim(),
+                  lat: Number(c.lat),
+                  lon: Number(c.lon),
+                  aliases: Array.isArray(c.aliases) ? c.aliases.map((s) => String(s).trim().toLowerCase()).filter(Boolean) : [c.slug.trim().toLowerCase()],
+                }))
+                .filter((c: TransitTimezoneCityAlias) => Number.isFinite(c.lat) && Number.isFinite(c.lon))
+            : [],
+        });
+      }
+    }
+    if (valid.length > 0) return valid;
+  } catch {
+    // malformed JSON falls back to built-in defaults
+  }
+  return DEFAULT_TRANSIT_TIMEZONE_ALIASES.map((a) => ({ ...a, canonicalPlace: { ...a.canonicalPlace }, aliases: [...a.aliases], cities: a.cities.map((c) => ({ ...c, aliases: [...c.aliases] })) }));
+}
+
+/** Abort backfill if `pg_stat_activity` active connections reach or exceed this (`TRANSIT_BACKFILL_MAX_ACTIVE_CONNS`, 10..95, default 70). */
+export function getTransitBackfillMaxActiveConns(): number {
+  return parseClampedIntEnv('TRANSIT_BACKFILL_MAX_ACTIVE_CONNS', 70, 10, 95);
+}
+
+/** Cooldown pause between serial backfill writes (`TRANSIT_BACKFILL_PAUSE_MS`, 0..60000, default 1500 ms). */
+export function getTransitBackfillPauseMs(): number {
+  return parseClampedIntEnv('TRANSIT_BACKFILL_PAUSE_MS', 1500, 0, 60_000);
+}
+
+/** Abort backfill if total DB size reaches or exceeds this (`TRANSIT_BACKFILL_MAX_DB_MB`, 100..10000, default 600 MB). */
+export function getTransitBackfillMaxDbMb(): number {
+  return parseClampedIntEnv('TRANSIT_BACKFILL_MAX_DB_MB', 600, 100, 10_000);
+}
+
+/** Default forward horizon in years for `transit_contacts` pulls (`TRANSIT_CONTACTS_HORIZON_YEARS`, 1..10, default 5). */
+export function getTransitContactsHorizonYears(): number {
+  return parseClampedIntEnv('TRANSIT_CONTACTS_HORIZON_YEARS', 5, 1, 10);
+}
+
+/** Special degree-bearing natal points requested in `transit_contacts` (`TRANSIT_CONTACTS_SPECIAL_POINTS`, default `GL,SL`). */
+export function getTransitContactsSpecialPoints(): Array<'GL' | 'SL' | 'HL'> {
+  const allowed = new Set(['GL', 'SL', 'HL']);
+  const raw = process.env.TRANSIT_CONTACTS_SPECIAL_POINTS;
+  if (raw === undefined) return ['GL', 'SL'];
+  if (!raw.trim()) return [];
+  return [...new Set(raw.split(',').map((s) => s.trim().toUpperCase()).filter((s): s is 'GL' | 'SL' | 'HL' => allowed.has(s)))];
+}
+
+/** Default forward horizon in years for 9-planet daily transit overlays (`DAILY_OVERLAY_HORIZON_YEARS`, 1..10, default 5). */
+export function getDailyOverlayHorizonYears(): number {
+  return parseClampedIntEnv('DAILY_OVERLAY_HORIZON_YEARS', 5, 1, 10);
+}
+
+/** Whether Happy Hours Tier 2 AI Muhurta Copilot is enabled (`HAPPY_HOURS_AI=1`, default off). */
+export function isHappyHoursAiEnabled(): boolean {
+  return process.env.HAPPY_HOURS_AI?.trim() === '1';
+}
+
+/** Optional Gemini model override for Happy Hours Copilot (`HAPPY_HOURS_AI_MODEL`, empty -> `modelFor('fast')`). */
+export function getHappyHoursAiModel(): string {
+  return process.env.HAPPY_HOURS_AI_MODEL?.trim() ?? '';
+}
+
+/** Hard timeout for Happy Hours AI Copilot before deterministic Tier 1 fallback (`HAPPY_HOURS_AI_TIMEOUT_MS`, 2000..30000, default 10000 ms). */
+export function getHappyHoursAiTimeoutMs(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_AI_TIMEOUT_MS', 10_000, 2_000, 30_000);
+}
+
+/** Max output tokens for Happy Hours AI Copilot (`HAPPY_HOURS_AI_MAX_OUTPUT_TOKENS`, 256..2048, default 1024). */
+export function getHappyHoursAiMaxOutputTokens(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_AI_MAX_OUTPUT_TOKENS', 1024, 256, 2048);
+}
+
+/** Max extra read-only tool rounds for Happy Hours AI Copilot (`HAPPY_HOURS_AI_MAX_TOOL_ROUNDS`, 0..3, default 2). */
+export function getHappyHoursAiMaxToolRounds(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_AI_MAX_TOOL_ROUNDS', 2, 0, 3);
+}
+
+/** Strictness of personal Chandrashtama & adverse Tara rules (`HAPPY_HOURS_CHANDRASHTAMA_MODE`: `strict` | `caution_non_major`, default `strict`). */
+export function getHappyHoursChandrashtamaMode(): 'strict' | 'caution_non_major' {
+  const raw = process.env.HAPPY_HOURS_CHANDRASHTAMA_MODE?.trim().toLowerCase();
+  return raw === 'caution_non_major' ? 'caution_non_major' : 'strict';
+}
+
+/** Milliseconds before the Happy Hours screen shows explicit slow-city preparation progress (`HAPPY_HOURS_SLOW_DAY_PROGRESS_MS`, 1000..30000, default 5000 ms). */
+export function getHappyHoursSlowProgressMs(): number {
+  return parseClampedIntEnv('HAPPY_HOURS_SLOW_DAY_PROGRESS_MS', 5_000, 1_000, 30_000);
 }

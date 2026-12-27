@@ -12,7 +12,7 @@ import { ensureChartData, type ChartItem, type EnsureDeps, type EnsureOptions } 
 export const ANNUAL_CHART_VARGAS = [1, 9, 10] as const;
 export const ANNUAL_CHART_TYPES = ['annual.tithi_pravesha', 'annual.varsha'] as const;
 /** One row per year, D1 only (the year dasha uses its catalogue default system) */
-export const ANNUAL_YEAR_TYPES = ['annual.tithi_pravesha_dasha', 'annual.mudda', 'annual.patyayini', 'annual.sahams'] as const;
+export const ANNUAL_YEAR_TYPES = ['annual.tithi_pravesha_dasha', 'annual.mudda', 'annual.patyayini', 'annual.sahams', 'annual.tajaka'] as const;
 export const ANNUAL_SPAN_YEARS = 10;
 
 export function annualMaxCalls(): number {

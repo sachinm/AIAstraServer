@@ -148,3 +148,22 @@ describe('queueDigestBuild (the immediate trigger)', () => {
     }
   });
 });
+
+describe('the sweep leaves a chart whose engine pull is running or retrying (doc 14 §3)', () => {
+  it('skips a held sync lease and a retrying pull; builds a finished chart and one whose retries are spent', async () => {
+    const ok = { status: 'ready' as const, rows: 10, activation: 5, ms: 1 };
+    const now = Date.parse('2026-11-22T12:00:00Z');
+    const f = fakeDigestPrisma({
+      kundlis: [
+        { id: 'leased', digest_status: 'pending', queue_started_at: new Date(now - 60_000) },
+        { id: 'retrying', digest_status: 'pending', last_sync_error: 'pull retrying: database db_pool_timeout' },
+        { id: 'old-lease', digest_status: 'pending', queue_started_at: new Date(now - 60 * 60_000) },
+        { id: 'spent', digest_status: 'pending', last_sync_error: 'Pull failed 6 times in a row: database db_unavailable' },
+        { id: 'done', digest_status: 'pending' },
+      ],
+    });
+    const built: string[] = [];
+    await runDigestSweep({ prisma: f.prisma as never, now: () => now, build: async (_p, id) => (built.push(id), ok), topUpCandidates: async () => [] });
+    expect(built.sort()).toEqual(['done', 'old-lease', 'spent']);
+  });
+});

@@ -19,3 +19,8 @@ Applies to all reading techniques, board services (`self`, `love`, `career`), ca
 
 ## 4. Dashboard Card Toolbar Vetting Skill
 - All UI card toolbar and layout changes across Self, Love, and Work must follow [`dashboard-card-toolbar-vetting`](../skills/dashboard-card-toolbar-vetting/SKILL.md): enforce the 5-Gate rubric before showing/opening optional tools, and preserve required controls (`Chart details`) unconditionally.
+
+## 5. Blind Reading Isolation, Cusp-Minutes & Raw-Table Guardrails
+- **Single-Subject DB Scoping:** Every read-only reading extractor MUST enforce `where: { kundli_id }` on all 7 kundli-scoped tables (`kundlis`, `kundli_data`, `kundli_facts`, `kundli_digest`, `kundli_activation`, `kundli_transit_overlays`, and `transit_snapshots`) to prevent cross-chart `Double Transit` contamination.
+- **Birth-Time Cusp Minutes:** Evaluate `D9`/`D10` cusp proximity in **equivalent birth-time minutes** (`D9`: `(deg / 9) * 4 min`; `D10`: `(deg / 10) * 4 min`), never raw divisional degrees; flag `< 5 min` as `CUSP_CAUTION` and suppress `L4` reliance until rectified.
+- **Raw `annual.tajaka` Bypass & Zero-Estimation Law:** Read raw `kundli_data` `annual.tajaka` directly until `kundli_digest` `VP` mapping (`GAP-1`) is repaired; mark any unstored layer (`annual.tajaka[year+1]`, `TP yearLord`, `Panchavargiya Bala`, `Vedha`/`Kakshya`, post-`deep_to` `L4`) explicitly as `NOT STORED` with zero Node or LLM estimation.
