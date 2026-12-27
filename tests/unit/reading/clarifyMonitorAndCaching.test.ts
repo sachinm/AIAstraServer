@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clarifyModelConfig, DEFAULT_CLARIFY_MODEL } from '../../../src/reading/llm/bedrock.js';
+import { priceFor } from '../../../src/reading/llm/models.js';
 import { startClarify } from '../../../src/reading/clarify/machine.js';
 import { evaluateClarifyMonitor, runClarifyMonitor } from '../../../src/reading/clarify/monitor.js';
 import { classifyRules, clearClassifierCache } from '../../../src/reading/buckets/classifier.js';
@@ -21,12 +22,21 @@ describe('AI-first Clarify config, person_facts awareness, and Clarify Monitor',
     clearValidatorCache();
   });
 
-  it('supports gemini cheapest fast model, bedrock, and off in clarifyModelConfig', () => {
+  it('supports gemini cheapest fast model, bedrock gemma, and off in clarifyModelConfig', () => {
     process.env.READING_MODEL_CLARIFY = 'gemini';
+    expect(clarifyModelConfig()).toEqual({ provider: 'gemini', model: 'gemini-3.1-flash-lite' });
+
+    process.env.READING_MODEL_CLARIFY = 'gemini:gemini-2.5-flash-lite';
     expect(clarifyModelConfig()).toEqual({ provider: 'gemini', model: 'gemini-2.5-flash-lite' });
 
     process.env.READING_MODEL_CLARIFY = 'gemini:gemini-2.5-flash';
     expect(clarifyModelConfig()).toEqual({ provider: 'gemini', model: 'gemini-2.5-flash' });
+
+    process.env.READING_MODEL_CLARIFY = 'bedrock:google.gemma-3-27b-it';
+    expect(clarifyModelConfig()).toEqual({
+      provider: 'bedrock',
+      model: 'google.gemma-3-27b-it',
+    });
 
     process.env.READING_MODEL_CLARIFY = 'bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0';
     expect(clarifyModelConfig()).toEqual({
@@ -36,6 +46,10 @@ describe('AI-first Clarify config, person_facts awareness, and Clarify Monitor',
 
     process.env.READING_MODEL_CLARIFY = 'off';
     expect(clarifyModelConfig()).toEqual({ provider: 'off', model: DEFAULT_CLARIFY_MODEL });
+
+    expect(priceFor('bedrock:google.gemma-3-27b-it')).toMatchObject({ in: 0.23, out: 0.38 });
+    expect(priceFor('google.gemma-3-12b-it')).toMatchObject({ in: 0.09, out: 0.29 });
+    expect(priceFor('gemini-3.1-flash-lite')).toMatchObject({ in: 0.25, out: 1.5 });
   });
 
   it('skips asking about facts already present in person_facts and logs decisionLog', () => {

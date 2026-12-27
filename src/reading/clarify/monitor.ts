@@ -57,6 +57,8 @@ export interface ClarifyMonitorVerdict {
   planner_source: 'ai' | 'machine_fallback' | 'rules';
   reason_code: string;
   subject_person: string | null;
+  dismissed: boolean;
+  review_action: 'proceed' | 'suggest' | 'safety_gate' | null;
   flags: string[];
 }
 
@@ -71,6 +73,7 @@ const BUCKET_TARGET_AGENT: Record<string, string> = {
   health_windows: 'reading.specialist.health_longevity',
   spiritual_purpose: 'reading.specialist.spiritual_moksha',
   time_window_outlook: 'reading.oracle.R6',
+  chart_technical: 'reading.fast',
   chart_explanation: 'reading.oracle.R1',
   explain_term: 'reading.oracle.synthesis',
   unknown: 'reading.oracle.synthesis',
@@ -123,6 +126,10 @@ export function evaluateClarifyMonitor(
     if (state.slots.horizon?.value && JSON.stringify(record.intent.horizon) !== JSON.stringify(state.slots.horizon.value)) {
       handoffFailures += 1;
       handoffTargetAgent = 'reading.oracle.R6';
+    }
+    if (state.userClarificationNote && record.intent.clarified?.userClarificationNote !== state.userClarificationNote) {
+      handoffFailures += 1;
+      handoffTargetAgent = 'reading.oracle.synthesis';
     }
   }
   const contextHandoffOk: 0 | 1 = handoffFailures === 0 ? 1 : 0;
@@ -234,6 +241,8 @@ export function evaluateClarifyMonitor(
     planner_source: driver,
     reason_code: diagnosisCode,
     subject_person: subjectPerson,
+    dismissed: state?.dismissed === true || record.intent.clarified?.dismissed === true,
+    review_action: state?.reviewAction ?? null,
     flags,
   };
 }

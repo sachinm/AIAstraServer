@@ -112,10 +112,14 @@ describe('clarify state machine', () => {
     const s = start('Should I change jobs this year?');
     expect(chip(s, '6m')).toBe(s);
   });
-  it('parses horizon chip values and rejects bad ranges', () => {
+  it('parses horizon chip values (including past ranges) and rejects bad ranges', () => {
     expect(parseHorizonValue('6m', AS_OF)).toBe('6m');
     expect(parseHorizonValue('range:2026-11-01:2027-01-31', AS_OF)).toEqual({ from: '2026-11-01', to: '2027-01-31' });
-    expect(parseHorizonValue('range:2020-01-01:2021-01-01', AS_OF)).toBeNull();
+    // Retrospective past ranges and shorthands are now allowed (docs/reading-engine/98)
+    expect(parseHorizonValue('range:2020-01-01:2021-01-01', AS_OF)).toEqual({ from: '2020-01-01', to: '2021-01-01' });
+    expect(parseHorizonValue('past_2y', AS_OF)).toEqual({ from: '2024-10-24', to: AS_OF });
+    expect(parseHorizonValue('past_6m', AS_OF)).toEqual({ from: '2026-04-24', to: AS_OF });
+    expect(parseHorizonValue('range:1850-01-01:1860-01-01', AS_OF)).toBeNull();
     expect(parseHorizonValue('range:2027-01-01:2026-12-01', AS_OF)).toBeNull();
     expect(parseHorizonValue('soon', AS_OF)).toBeNull();
   });

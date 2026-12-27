@@ -466,6 +466,28 @@ model DayTable {
   @@map("day_tables")
 }
 
+/// Shared moment-level Panchang cache (M62): one astronomical Panchang per (place_key, at_utc, source_type, ayanamsa).
+/// Keyed strictly by day/time and rounded lat/lon — never by user_id or kundli_id; all natal/person fields are stripped.
+model PanchangInstant {
+  id            String   @id @default(dbgenerated("(uuid_generate_v4())::text"))
+  place_key     String   @map("place_key")
+  lat           Float
+  lon           Float
+  tz            Float
+  at_utc        DateTime @map("at_utc") @db.Timestamptz(6)
+  source_type   String   @default("panchanga") @map("source_type")
+  ayanamsa      String   @default("LAHIRI")
+  calc_version  String?  @map("calc_version")
+  engine_commit String?  @map("engine_commit")
+  source_hash   String   @map("source_hash")
+  payload       Json
+  fetched_at    DateTime @default(now()) @map("fetched_at") @db.Timestamptz(6)
+
+  @@unique([place_key, at_utc, source_type, ayanamsa], map: "panchang_instants_key")
+  @@index([at_utc], map: "panchang_instants_at")
+  @@map("panchang_instants")
+}
+
 /// A kundli's own day facts for a month at a place (tara, chandra bala, grade, the Moon's natal house), as the engine returned them.
 model KundliDayOverlay {
   id           String   @id @default(dbgenerated("(uuid_generate_v4())::text"))

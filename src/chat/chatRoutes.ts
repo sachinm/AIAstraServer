@@ -12,7 +12,8 @@ import {
 } from '../billing/questionGate.js';
 import { clarifyOnAsk } from '../routes/clarifyRoutes.js';
 import { parseClientPlace } from '../reading/chartData/place.js';
-import { intentForFocus } from '../reading/clarify/service.js';
+import { buildIntentWithClarifyContext, intentForFocus, type ClarifyClientContext } from '../reading/clarify/service.js';
+import { PrismaClarifyStore } from '../reading/clarify/store.js';
 import { FRAMES, SUBJECT_IDS, type SubjectId } from '../reading/packs/frames.js';
 import {
   logChatProviderError,
@@ -39,12 +40,14 @@ export function registerChatRoutes(app: express.Express, deps: ChatRoutesDeps): 
     const userId = await requireUser(req, res);
     if (!userId) return;
 
-    const { question, chatId, clarify, focus, parts } = req.body as {
+    const { question, chatId, clarify, focus, parts, clarifyContext } = req.body as {
       question?: string;
       chatId?: string | null;
       clarify?: boolean;
       focus?: string;
       parts?: unknown;
+      /** optional non-blocking clarify banner context (docs/reading-engine/98) */
+      clarifyContext?: ClarifyClientContext | null;
     };
 
     if (!question || typeof question !== 'string' || !question.trim()) {
@@ -125,7 +128,22 @@ export function registerChatRoutes(app: express.Express, deps: ChatRoutesDeps): 
     let ticket: QuestionTicket | null = null;
     try {
       const focusIntent = focus ? await intentForFocus(q, new Date().toISOString().slice(0, 10), focus as SubjectId, focusParts) : undefined;
-      if (!focusIntent && clarify === true && (await clarifyOnAsk({ prisma, requireUser }, userId, q, { write: (obj) => writeEvent('clarify', obj) }))) {
+      if (!focusIntent && !clarifyContext && clarify === true && (await clarifyOnAsk({ prisma, requireUser }, userId, q, { write: (obj) => writeEvent('clarify', obj) }))) {
+        return;
+      }
+
+      const clarifiedPack =
+        !focusIntent && clarifyContext && typeof clarifyContext === 'object'
+          ? await buildIntentWithClarifyContext(prisma, new PrismaClarifyStore(prisma), userId, q, clarifyContext)
+          : null;
+      if (clarifiedPack?.declined) {
+        await writeEvent('start', { type: 'start' });
+        await writeEvent('info', { type: 'info', reason: 'declined', category: clarifiedPack.declined.category, topic: clarifiedPack.declined.id });
+        await writeEvent('token', { type: 'token', delta: clarifiedPack.declined.reply });
+        const declinedDone = { type: 'done', chatId: chatId ?? '', answer: clarifiedPack.declined.reply };
+        await chatTurnService.completeTurn(prisma, activeTurn.turnId, declinedDone);
+        res.write(`id: ${activeTurn.seq}\nevent: turn_done\ndata: ${JSON.stringify({ turnId: activeTurn.turnId, seq: activeTurn.seq, ...declinedDone })}\n\n`);
+        flush();
         return;
       }
 
@@ -144,7 +162,8 @@ export function registerChatRoutes(app: express.Express, deps: ChatRoutesDeps): 
 
       let openParts: string[] = [];
       const questionPlace = parseClientPlace(req.body);
-      const chatResult = await chatWithConfiguredProvider(prisma, userId, q, {
+      const effectiveQuestion = clarifiedPack?.intent.clarified?.originalQuestion?.trim() || q;
+      const chatResult = await chatWithConfiguredProvider(prisma, userId, effectiveQuestion, {
         ...(questionPlace ? { questionPlace } : {}),
         onDelta: (delta) => {
           if (delta) void writeEvent('token', { type: 'token', delta });
@@ -154,10 +173,18 @@ export function registerChatRoutes(app: express.Express, deps: ChatRoutesDeps): 
           const evType = (event as any)?.type || 'event';
           void writeEvent(evType, event);
         },
-        ...(focusIntent ? { intent: focusIntent } : {}),
+        ...(focusIntent
+          ? { intent: focusIntent }
+          : clarifiedPack
+            ? {
+                intent: clarifiedPack.intent,
+                ...(clarifiedPack.clarifyRunId ? { clarifyRunId: clarifiedPack.clarifyRunId } : {}),
+                childAgeConfirmed: clarifiedPack.childAgeConfirmed,
+              }
+            : {}),
       });
 
-      const storedQ = focusIntent ? `[${FRAMES[focus as SubjectId].label}] ${q}` : q;
+      const storedQ = focusIntent ? `[${FRAMES[focus as SubjectId].label}] ${q}` : effectiveQuestion;
       const { chatId: finalChatId, messageId } = await persistAskTurn(prisma, userId, chatId ?? null, storedQ, chatResult, true);
       if (wasDeclined(chatResult)) await gate.release(ticket);
       else await gate.commit(ticket, { chatId: finalChatId, messageId, openParts });

@@ -172,9 +172,10 @@ export const SEALED_MODELS: Record<string, SealedModel> = {
   UserCurrentLocation: { table: 'user_current_location', owner: { via: 'user_id' }, fields: { place: text, tz: text, coords: pendingText } },
   UserNotification: { table: 'user_notifications', owner: { via: 'user_id' }, fields: { title: text, body: text, metadata: json } },
   BillingAccount: { table: 'billing_accounts', owner: { via: 'user_id' }, fields: { payment_ref: text, billing_country: text } },
-  // shared sky rows: lat/lon/tz move under the system key and place_key becomes an HMAC (place_bidx) in M26/M28
+  // shared sky & panchang rows: keyed by (place_key, date/at_utc), never by user_id or kundli_id
   TransitInstant: { table: 'transit_instants', owner: { via: 'system' }, fields: {} },
   TransitRangeSky: { table: 'transit_range_skies', owner: { via: 'system' }, fields: {} },
+  DayTable: { table: 'day_tables', owner: { via: 'system' }, fields: {} },
 };
 
 /** table name -> model entry, for the raw-SQL helpers */

@@ -154,6 +154,12 @@ export interface ClarifyState {
    * send's own `cardchat:<board>:<id>:<turnId>` key.
    */
   cardChat?: ClarifyCardRef | null;
+  /** banner triage outcome (docs/reading-engine/98): proceed | suggest | safety_gate */
+  reviewAction?: 'proceed' | 'suggest' | 'safety_gate';
+  /** true when the user dismissed / ignored the suggestion banner and asked as-is */
+  dismissed?: boolean;
+  /** optional extra free-text context added by the user alongside their original question */
+  userClarificationNote?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -373,7 +379,7 @@ export function prashnaRule(s: Pick<ClarifyState, 'question' | 'bucket' | 'unans
   const topic = detectTopic(q, undefined, s.childAge === 'adult' ? ['child_age_unconfirmed'] : []);
   if (topic) return no(`declined:${topic.id}`);
   if (s.unanswerable) return no(`policy:${s.unanswerable}`);
-  if (s.bucket === 'unknown' || s.bucket === 'explain_term') return no('no_life_area');
+  if (s.bucket === 'unknown' || s.bucket === 'explain_term' || s.bucket === 'chart_technical') return no('no_life_area');
   // a horary yes on a win would predict the win (method: gain windows only); health stays with the role-gated rules
   if (s.subBucket === 'windfall' || SPECULATION.test(` ${normalize(q)} `)) return no('speculation');
   if (s.bucket === 'health_windows') return no('health');
@@ -642,11 +648,23 @@ function absorbExtras(s: ClarifyState, text: string): void {
   }
 }
 
-/** "3m" | "1y" | "range:2026-10-24:2027-03-31" -> Horizon */
+/** "3m" | "1y" | "past_1y" | "range:2022-01-01:2022-12-31" -> Horizon (past, present, and future supported). */
 export function parseHorizonValue(v: string, asOf: string): Horizon | null {
   if (['now', '3m', '6m', '1y', '3y', 'life'].includes(v)) return v as Horizon;
+  const pastMatch = /^past_(\d{1,2})([my])$/.exec(v);
+  if (pastMatch) {
+    const n = Number(pastMatch[1]);
+    if (n >= 1 && n <= 30) {
+      const d = new Date(`${asOf}T00:00:00Z`);
+      if (pastMatch[2] === 'y') d.setUTCFullYear(d.getUTCFullYear() - n);
+      else d.setUTCMonth(d.getUTCMonth() - n);
+      return { from: d.toISOString().slice(0, 10), to: asOf };
+    }
+  }
   const m = /^range:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec(v);
-  if (m && m[1]! <= m[2]! && m[2]! >= asOf) return { from: m[1]! < asOf ? asOf : m[1]!, to: m[2]! };
+  if (m && m[1]! <= m[2]! && m[1]! >= '1900-01-01' && m[2]! <= '2120-12-31') {
+    return { from: m[1]!, to: m[2]! };
+  }
   return null;
 }
 

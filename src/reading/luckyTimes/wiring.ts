@@ -9,8 +9,8 @@ import { prismaChartDataRepo } from '../chartData/store.js';
 import { activationFor } from '../digest/activation.js';
 import { loadDigest } from '../digest/load.js';
 import type { Planet } from './scenarios.js';
-import type { EngineFetch, LuckyDeps, MoonBoundary } from './service.js';
-import type { DayRow, FunctionalNature } from './windows.js';
+import { getOrFetchDayPanchang, type EngineFetch, type LuckyDeps, type MoonBoundary } from './service.js';
+import type { FunctionalNature } from './windows.js';
 
 export const engineAtPlace: EngineFetch = (type, fields) => fetchEngineExportAtPlace(type, fields) as Promise<unknown>;
 
@@ -127,13 +127,12 @@ export function moonBoundaryForUser(
       const dob = req?.params?.dob;
       const coords = req?.coords;
       if (!dob || !/^\d{4}-\d{2}-\d{2}$/.test(dob) || !coords) return null;
-      const raw = (await engine('muhurta', {
+      const day = await getOrFetchDayPanchang({ prisma, engine }, {
+        date: dob,
         lat: coords.lat,
         lon: coords.lon,
         tz: coords.tz,
-        params: { from: dob, to: dob },
-      })) as { days?: DayRow[]; data?: { days?: DayRow[] } } | null;
-      const day = raw?.days?.[0] ?? raw?.data?.days?.[0];
+      });
       if (!day) return null;
       const overlapsBirthDate = (s: { start_hours?: number; end_hours?: number }) => {
         const start = typeof s.start_hours === 'number' ? s.start_hours : 0;

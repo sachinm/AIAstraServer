@@ -46,6 +46,12 @@ export interface Intent {
 
 export interface ClarifiedContext {
   runId?: string;
+  /** The user's exact initial prompt before any clarification or chip enrichment (always primary). */
+  originalQuestion?: string;
+  /** Optional free-text detail or clarification note added by the user (secondary; never replaces originalQuestion). */
+  userClarificationNote?: string | null;
+  /** True when the user clicked "Ignore & ask now" / skipped clarification. */
+  dismissed?: boolean;
   turns: Array<{ criterion: string; question: string; answer: string }>;
   assumed: Record<string, string>;
   exactQuery: string | null;

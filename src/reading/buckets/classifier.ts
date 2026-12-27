@@ -76,7 +76,7 @@ export function tokenize(norm: string): string[] {
 
 type Cue = [string, number];
 /** Token cues (single words) and phrase cues (space separated, matched on token boundaries). */
-const CUES: Record<Exclude<BucketId, 'unknown' | 'explain_term'>, Cue[]> = {
+const CUES: Record<Exclude<BucketId, 'unknown' | 'explain_term' | 'chart_technical'>, Cue[]> = {
   love_relationships: [
     ['love', 1], ['romance', 1], ['romantic', 1], ['dating', 1], ['girlfriend', 1.1], ['boyfriend', 1.1], ['crush', 1], ['relationship', 0.9],
     ['relationships', 0.9], ['breakup', 1.1], ['break up', 1.1], ['lover', 1], ['soulmate', 1], ['love life', 1.2], ['ex', 0.6],
@@ -144,9 +144,15 @@ const CUES: Record<Exclude<BucketId, 'unknown' | 'explain_term'>, Cue[]> = {
 };
 
 const EXPLAIN_HEAD = ['what is', 'whats', 'what are', 'define', 'meaning of', 'explain', 'what does'];
-const TERMS = ['sade sati', 'sadesati', 'dasha', 'dashas', 'dasa', 'nakshatras', 'yogas', 'doshas', 'vargas', 'mahadasha', 'antardasha', 'pratyantar', 'nakshatra', 'varga', 'navamsa', 'yoga', 'dosha',
-  'manglik', 'mangal dosha', 'gochara', 'ashtakavarga', 'arudha', 'karaka', 'lagna', 'ascendant', 'rahu', 'ketu', 'kaal sarp', 'kalsarp', 'retrograde',
-  'combust', 'exalted', 'debilitated', 'dasamsa', 'hora', 'upapada', 'atmakaraka', 'tithi', 'panchang'];
+const TERMS = [
+  'sade sati', 'sadesati', 'dasha', 'dashas', 'dasa', 'nakshatras', 'yogas', 'doshas', 'vargas', 'mahadasha', 'antardasha',
+  'pratyantar', 'pratyantardasha', 'chara dasha', 'narayana dasha', 'yogini dasha', 'tithi pravesha', 'varshaphala',
+  'nakshatra', 'varga', 'navamsa', 'navamsha', 'yoga', 'dosha', 'manglik', 'mangal dosha', 'gochara', 'ashtakavarga',
+  'arudha', 'arudha lagna', 'karaka', 'atmakaraka', 'amatyakaraka', 'darakaraka', 'lagna', 'ascendant', 'moon sign',
+  'rasi', 'rashi', 'rahu', 'ketu', 'kaal sarp', 'kalsarp', 'retrograde', 'combust', 'exalted', 'debilitated', 'dasamsa',
+  'dashamsha', 'd10', 'd9', 'd7', 'd2', 'd4', 'hora', 'upapada', 'tithi', 'panchang', 'shadbala', 'bhava', 'yogakaraka',
+  'maraka', 'badhaka', 'house lord', 'lagna lord',
+];
 
 const NEGATORS = new Set(['not', 'no', 'dont', 'never', 'without', 'except', 'neither', 'nor', 'isnt', 'arent', 'doesnt', 'nothing']);
 
@@ -221,9 +227,53 @@ function isExplain(t: Text): boolean {
   if (!head) return false;
   const term = TERMS.some((x) => has(t, x));
   if (!term) return false;
-  // "what does Ketu over my Jupiter mean for me" is about the person's chart, not a definition
-  const personal = ['my', 'me', 'mine'].some((w) => t.tokens.includes(w)) && (has(t, 'over my') || has(t, 'for me') || has(t, 'in my') || has(t, 'on my') || has(t, 'mean for me'));
+  // Personal possessive / chart-specific queries ("what is my dasha right now?", "what does Ketu over my Jupiter mean for me")
+  // are about the user's own chart, not a generic glossary definition.
+  const personal =
+    ['my', 'me', 'mine', 'i'].some((w) => t.tokens.includes(w)) &&
+    (t.tokens.includes('my') ||
+      t.tokens.includes('mine') ||
+      has(t, 'over my') ||
+      has(t, 'for me') ||
+      has(t, 'in my') ||
+      has(t, 'on my') ||
+      has(t, 'mean for me') ||
+      has(t, 'am i') ||
+      has(t, 'was i') ||
+      has(t, 'do i'));
   return !personal;
+}
+
+/** Direct personal astrology / chart-factor queries ("what is my dasha right now?", "what is my Moon nakshatra?", "what dasha was I in 2021?"). */
+export function isTechnicalChartQuery(t: Text, planets: string[], scores: Partial<Record<BucketId, number>>): boolean {
+  const lifeEntries = (Object.entries(scores) as Array<[BucketId, number]>).filter(
+    ([b]) => b !== 'time_window_outlook' && b !== 'spirituality_direction',
+  );
+  const topLife = lifeEntries.reduce((m, [, v]) => Math.max(m, v), 0);
+  if (topLife >= 1.0) return false;
+  // Keep poetic nakshatra portrait questions ("what do my nakshatras say about me / my nature") in spirituality_direction
+  if ((scores.spirituality_direction ?? 0) >= 1.0 && (has(t, 'say about') || has(t, 'personality') || has(t, 'nature') || has(t, 'purpose') || has(t, 'spiritual'))) {
+    return false;
+  }
+  const hasPersonal =
+    t.tokens.includes('my') ||
+    t.tokens.includes('mine') ||
+    has(t, 'am i') ||
+    has(t, 'was i') ||
+    has(t, 'do i') ||
+    has(t, 'running') ||
+    has(t, 'current');
+  if (!hasPersonal) return false;
+  // "what does Ketu over my Jupiter mean for me" stays a transit why_meaning reading
+  if (has(t, 'mean for me') || has(t, 'over my')) return false;
+  if (TERMS.some((x) => has(t, x))) return true;
+  if (
+    planets.length > 0 &&
+    (has(t, 'transit') || has(t, 'transiting') || has(t, 'house') || has(t, 'sign') || has(t, 'chart') || has(t, 'placed') || has(t, 'sitting') || has(t, 'aspect'))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function questionKindOf(t: Text): QuestionKind {
@@ -248,6 +298,16 @@ const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4
 const iso = (y: number, m: number, d: number): string => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 const lastDay = (y: number, m: number): number => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
+function shiftIso(asOf: string, delta: { days?: number; months?: number; years?: number }): string {
+  const d = new Date(`${asOf}T00:00:00Z`);
+  if (delta.years) d.setUTCFullYear(d.getUTCFullYear() + delta.years);
+  if (delta.months) d.setUTCMonth(d.getUTCMonth() + delta.months);
+  if (delta.days) d.setUTCDate(d.getUTCDate() + delta.days);
+  return d.toISOString().slice(0, 10);
+}
+
+const PAST_TENSE_CUE = /\b(was|were|did|had|happened|earlier|ago|past|back|retrospective|previously|before)\b/;
+
 function num(tok: string | undefined): number | null {
   if (!tok) return null;
   if (/^\d{1,3}$/.test(tok)) return Number(tok);
@@ -271,7 +331,41 @@ export function extractHorizon(t: Text, asOf: string): { value: Horizon; text: s
   const y0 = Number(asOf.slice(0, 4));
   const m0 = Number(asOf.slice(5, 7));
   const toks = t.tokens;
-  // explicit spans: "next 6 months", "within 2 years", "in the next three months"
+  const isPastContext = PAST_TENSE_CUE.test(t.padded);
+
+  // 1. Explicit retrospective spans: "past 2 years", "last 6 months", "3 years ago", "last year", "last month", "earlier this year"
+  for (let i = 0; i < toks.length; i++) {
+    const unitTok = toks[i]!;
+    const unit = /^months?$/.test(unitTok) ? 'month' : /^years?$/.test(unitTok) ? 'year' : /^weeks?$/.test(unitTok) ? 'week' : null;
+    if (!unit) continue;
+    const n = num(toks[i - 1]);
+    if (n !== null && toks[i + 1] === 'ago') {
+      if (unit === 'year') {
+        const y = Math.max(1920, y0 - n);
+        return { value: { from: iso(y, 1, 1), to: iso(y, 12, 31) }, text: `${toks[i - 1]} ${unitTok} ago` };
+      }
+      const from = shiftIso(asOf, unit === 'month' ? { months: -n } : { days: -n * 7 });
+      return { value: { from, to: asOf }, text: `${toks[i - 1]} ${unitTok} ago` };
+    }
+    const lead = toks.slice(Math.max(0, i - 4), i - (n === null ? 0 : 1)).join(' ');
+    if (n !== null && /\b(last|past|previous)\b/.test(` ${lead} `)) {
+      const from = shiftIso(asOf, unit === 'year' ? { years: -n } : unit === 'month' ? { months: -n } : { days: -n * 7 });
+      return { value: { from, to: asOf }, text: `${lead.split(' ').pop()} ${toks[i - 1]} ${unitTok}` };
+    }
+    if (n === null && (toks[i - 1] === 'last' || toks[i - 1] === 'previous')) {
+      if (unit === 'year') return { value: { from: iso(y0 - 1, 1, 1), to: iso(y0 - 1, 12, 31) }, text: `${toks[i - 1]} ${unitTok}` };
+      if (unit === 'month') {
+        const m = m0 === 1 ? 12 : m0 - 1;
+        const y = m0 === 1 ? y0 - 1 : y0;
+        return { value: { from: iso(y, m, 1), to: iso(y, m, lastDay(y, m)) }, text: `${toks[i - 1]} ${unitTok}` };
+      }
+      return { value: { from: shiftIso(asOf, { days: -7 }), to: asOf }, text: `${toks[i - 1]} ${unitTok}` };
+    }
+  }
+  if (has(t, 'earlier this year')) return { value: { from: iso(y0, 1, 1), to: asOf }, text: 'earlier this year' };
+  if (t.tokens.includes('yesterday')) return { value: { from: shiftIso(asOf, { days: -7 }), to: asOf }, text: 'yesterday' };
+
+  // 2. Explicit forward spans: "next 6 months", "within 2 years", "in the next three months"
   for (let i = 0; i < toks.length; i++) {
     const unitTok = toks[i]!;
     const unit = /^months?$/.test(unitTok) ? 'month' : /^years?$/.test(unitTok) ? 'year' : /^weeks?$/.test(unitTok) ? 'week' : null;
@@ -289,11 +383,27 @@ export function extractHorizon(t: Text, asOf: string): { value: Horizon; text: s
       return { value: 'now', text: `${toks[i - 1]} ${unitTok}` };
     }
     if (n === null && toks[i - 1] === 'this') {
-      if (unit === 'year') return { value: { from: asOf, to: iso(y0, 12, 31) }, text: `${toks[i - 1]} ${unitTok}` };
+      if (unit === 'year') {
+        return { value: { from: isPastContext ? iso(y0, 1, 1) : asOf, to: isPastContext ? asOf : iso(y0, 12, 31) }, text: `${toks[i - 1]} ${unitTok}` };
+      }
       return { value: 'now', text: `${toks[i - 1]} ${unitTok}` };
     }
   }
-  // "between Nov 2026 and Apr 2027", "from March to June 2027"
+
+  // 3. Year ranges: "between 2019 and 2022", "from 2018 to 2021" (past or future)
+  for (let i = 0; i < toks.length - 2; i++) {
+    if (!/^\d{4}$/.test(toks[i]!)) continue;
+    const y1 = Number(toks[i]);
+    if (y1 < 1920 || y1 > y0 + 20) continue;
+    if (['and', 'to', 'till', 'until', 'through'].includes(toks[i + 1]!) && /^\d{4}$/.test(toks[i + 2] ?? '')) {
+      const y2 = Number(toks[i + 2]);
+      if (y2 >= y1 && y2 <= y0 + 20) {
+        return { value: { from: iso(y1, 1, 1), to: iso(y2, 12, 31) }, text: `${y1} ${toks[i + 1]} ${y2}` };
+      }
+    }
+  }
+
+  // 4. Month ranges: "between Nov 2026 and Apr 2027", "from March 2020 to June 2021"
   for (let i = 0; i < toks.length; i++) {
     const a = MONTHS[toks[i]!];
     if (!a) continue;
@@ -306,28 +416,59 @@ export function extractHorizon(t: Text, asOf: string): { value: Horizon; text: s
       return { value: { from: iso(yaa, a, 1), to: iso(yb, b, lastDay(yb, b)) }, text: toks.slice(i, j + (/^\d{4}$/.test(toks[j + 2] ?? '') ? 3 : 2)).join(' ') };
     }
   }
-  // "by March", "before June 2027", "until December"
+
+  // 5. "since <Month> YYYY" or "since YYYY" (past up to today)
+  for (let i = 0; i < toks.length - 1; i++) {
+    if (toks[i] !== 'since') continue;
+    const m = MONTHS[toks[i + 1]!];
+    if (m && /^\d{4}$/.test(toks[i + 2] ?? '')) {
+      const y = Number(toks[i + 2]);
+      if (y >= 1920 && y <= y0) return { value: { from: iso(y, m, 1), to: asOf }, text: `since ${toks[i + 1]} ${y}` };
+    }
+    if (/^\d{4}$/.test(toks[i + 1]!)) {
+      const y = Number(toks[i + 1]);
+      if (y >= 1920 && y <= y0) return { value: { from: iso(y, 1, 1), to: asOf }, text: `since ${y}` };
+    }
+  }
+
+  // 6. "by March", "before June 2027", "until December"
   for (let i = 0; i < toks.length - 1; i++) {
     if (!['by', 'before', 'until', 'till'].includes(toks[i]!)) continue;
     const m = MONTHS[toks[i + 1]!];
     if (m) {
       const y = /^\d{4}$/.test(toks[i + 2] ?? '') ? Number(toks[i + 2]) : m >= m0 ? y0 : y0 + 1;
-      return { value: { from: asOf, to: iso(y, m, lastDay(y, m)) }, text: toks.slice(i, i + (/^\d{4}$/.test(toks[i + 2] ?? '') ? 3 : 2)).join(' ') };
+      return { value: { from: y < y0 ? iso(y, 1, 1) : asOf, to: iso(y, m, lastDay(y, m)) }, text: toks.slice(i, i + (/^\d{4}$/.test(toks[i + 2] ?? '') ? 3 : 2)).join(' ') };
     }
     if (/^\d{4}$/.test(toks[i + 1]!)) {
       const y = Number(toks[i + 1]);
-      if (y >= y0 && y <= y0 + 20) return { value: { from: asOf, to: iso(y, 12, 31) }, text: `${toks[i]} ${y}` };
+      if (y >= 1920 && y <= y0 + 20) return { value: { from: y < y0 ? iso(y, 1, 1) : asOf, to: iso(y, 12, 31) }, text: `${toks[i]} ${y}` };
     }
   }
-  // "in 2027"
+
+  // 7. Single month + year: "in March 2022", "October 2021" (past or future)
+  for (let i = 0; i < toks.length - 1; i++) {
+    const m = MONTHS[toks[i]!];
+    if (!m || !/^\d{4}$/.test(toks[i + 1]!)) continue;
+    const y = Number(toks[i + 1]);
+    if (y >= 1920 && y <= y0 + 20) {
+      return { value: { from: iso(y, m, 1), to: iso(y, m, lastDay(y, m)) }, text: `${toks[i]} ${y}` };
+    }
+  }
+
+  // 8. Single year: "in 2021", "during 2022", "why was 2022 so hard", "in 2027" (past OR future!)
   for (let i = 0; i < toks.length; i++) {
     if (!/^\d{4}$/.test(toks[i]!)) continue;
     const y = Number(toks[i]);
-    if (y < y0 || y > y0 + 20) continue;
-    if (toks[i - 1] === 'in' || toks[i - 1] === 'during') {
-      return { value: { from: y === y0 ? asOf : iso(y, 1, 1), to: iso(y, 12, 31) }, text: `${toks[i - 1] === 'in' || toks[i - 1] === 'during' ? `${toks[i - 1]} ` : ''}${y}` };
+    if (y < 1920 || y > y0 + 20) continue;
+    const prev = toks[i - 1];
+    const hasYearCue = prev === 'in' || prev === 'during' || prev === 'around' || prev === 'for' || prev === 'of' || prev === 'year' || prev === 'about' || prev === 'was' || prev === 'is' || y < y0;
+    if (hasYearCue) {
+      const from = y === y0 && !isPastContext ? asOf : iso(y, 1, 1);
+      const to = y === y0 && isPastContext ? asOf : iso(y, 12, 31);
+      return { value: { from, to }, text: `${prev === 'in' || prev === 'during' || prev === 'around' ? `${prev} ` : ''}${y}` };
     }
   }
+
   if (has(t, 'right now') || has(t, 'currently') || has(t, 'today') || has(t, 'these days') || has(t, 'at the moment') || t.tokens.includes('now')) return { value: 'now', text: 'now' };
   if (has(t, 'end of the year') || has(t, 'end of this year') || has(t, 'year end') || has(t, 'before the year ends')) return { value: { from: asOf, to: iso(y0, 12, 31) }, text: 'by the end of the year' };
   if (has(t, 'soon') || has(t, 'shortly')) return { value: '3m', text: 'soon' };
@@ -556,6 +697,9 @@ export function classifyRules(question: string, asOf: string): ClassifierResult 
   if (kind === 'explain_term') {
     bucket = 'explain_term';
     confidence = 0.95;
+  } else if (isTechnicalChartQuery(t, planets, scores)) {
+    bucket = 'chart_technical';
+    confidence = 0.95;
   } else if (s1 <= 0) {
     // a named planet and a transit cue with no life area is still answerable as a time-window reading
     if (planets.length && (has(t, 'transit') || has(t, 'over my') || has(t, 'on my') || has(t, 'mean for me') || kind === 'why_meaning')) {
@@ -573,11 +717,11 @@ export function classifyRules(question: string, asOf: string): ClassifierResult 
     if (s1 < 0.8) confidence = Math.min(confidence, 0.6);
   }
   // three or more life areas in one question: read the strongest, list the others, and let the clarifier ask
-  const alsoBuckets = bucket === 'explain_term' || bucket === 'unknown' ? [] : ranked.slice(1).filter(([, v]) => v >= 0.6).map(([b]) => b);
+  const alsoBuckets = bucket === 'explain_term' || bucket === 'chart_technical' || bucket === 'unknown' ? [] : ranked.slice(1).filter(([, v]) => v >= 0.6).map(([b]) => b);
   if (alsoBuckets.length >= 2) confidence = Math.min(confidence, 0.55);
 
   const horizon = extractHorizon(t, asOf);
-  const sub = bucket === 'unknown' || bucket === 'explain_term' ? null : extractSubBucket(t, bucket);
+  const sub = bucket === 'unknown' || bucket === 'explain_term' || bucket === 'chart_technical' ? null : extractSubBucket(t, bucket);
   const slots: Slots = {};
   if (horizon) slots.horizon = horizon;
   const person = extractPerson(t);

@@ -14,8 +14,11 @@
  *   4. Current location (`location`)
  */
 import type { PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { getClarifyModelTimeoutMs } from '../../config/env.js';
 import type { Usage } from '../types.js';
-import { BUCKETS, BUCKET_IDS } from '../buckets/taxonomy.js';
+import { BUCKETS, BUCKET_IDS, isBucketId, type BucketId } from '../buckets/taxonomy.js';
+import type { ClassifierResult } from '../buckets/classifier.js';
 import { callBedrockJson, clarifyModelConfig, extractJsonObject } from '../llm/bedrock.js';
 import { callGemini } from '../llm/gemini.js';
 import type { CacheOwner } from '../llm/promptCache.js';
@@ -24,7 +27,86 @@ import { detectTopic } from '../policy/declined.js';
 import { CRITERION_ASTROLOGICAL_PURPOSE, getAgentPrompt, renderPromptTemplate } from '../prompts/registry.js';
 import type { PersonForModel } from '../person/modelContext.js';
 
-export const CLARIFY_MODEL_TIMEOUT_MS = 900;
+export const CLARIFY_MODEL_TIMEOUT_MS = 2500;
+
+export type ClarifySuggestionSlot = 'horizon' | 'bucket' | 'sub_bucket' | 'subject_person' | 'sibling' | 'context';
+
+export interface ClarifySuggestionChip {
+  label: string;
+  append: string;
+  slot: ClarifySuggestionSlot;
+  value: string;
+}
+
+export interface ClarifyModelReview {
+  action: 'proceed' | 'suggest';
+  reason: string;
+  suggestion: string;
+  chips: ClarifySuggestionChip[];
+  detected: {
+    bucket: BucketId;
+    timeDirection: 'past' | 'present' | 'future' | 'life' | 'unspecified';
+    isTechnicalAstrology: boolean;
+  };
+}
+
+const BANNED_OUTPUT_RE = /\b(rupees|dollars|lakhs|crores|pyjhora|radha|jhora|remed(?:y|ies)|mantras?|gemstones?|lottery)\b/i;
+
+export const CLARIFY_REVIEW_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    action: { type: 'STRING', enum: ['proceed', 'suggest'] },
+    reason: { type: 'STRING' },
+    suggestion: { type: 'STRING' },
+    chips: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING' },
+          append: { type: 'STRING' },
+          slot: { type: 'STRING', enum: ['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context'] },
+          value: { type: 'STRING' },
+        },
+        required: ['label', 'append', 'slot', 'value'],
+      },
+    },
+    detected: {
+      type: 'OBJECT',
+      properties: {
+        bucket: { type: 'STRING', enum: [...BUCKET_IDS] },
+        timeDirection: { type: 'STRING', enum: ['past', 'present', 'future', 'life', 'unspecified'] },
+        isTechnicalAstrology: { type: 'BOOLEAN' },
+      },
+      required: ['bucket', 'timeDirection', 'isTechnicalAstrology'],
+    },
+  },
+  required: ['action', 'reason', 'suggestion', 'chips'],
+};
+
+const clarifyReviewZ = z.object({
+  action: z.enum(['proceed', 'suggest']),
+  reason: z.string().catch('model_triage').transform((s) => s.slice(0, 60)),
+  suggestion: z.string().catch('').transform((s) => s.trim().slice(0, 260)),
+  chips: z
+    .array(
+      z.object({
+        label: z.string().min(1).max(48),
+        append: z.string().min(1).max(120),
+        slot: z.enum(['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context']).catch('context'),
+        value: z.string().min(1).max(80),
+      }),
+    )
+    .catch([])
+    .transform((xs) => xs.slice(0, 4)),
+  detected: z
+    .object({
+      bucket: z.string().catch('unknown'),
+      timeDirection: z.enum(['past', 'present', 'future', 'life', 'unspecified']).catch('unspecified'),
+      isTechnicalAstrology: z.boolean().catch(false),
+    })
+    .optional(),
+});
 
 const CLARIFY_CACHE_MAX = 200;
 const CLARIFY_CACHE_TTL_MS = 45 * 60_000;
@@ -79,6 +161,7 @@ async function callClarifyJson(call: {
   user: string;
   maxTokens: number;
   timeoutMs: number;
+  responseSchema?: Record<string, unknown>;
   cacheOwner?: CacheOwner;
 }): Promise<{ json: unknown; usage: Usage }> {
   const cacheKey = `${call.provider}|${call.model}|${call.node}|${call.system}|${call.contextPrefix ?? ''}|${call.user}`;
@@ -101,12 +184,13 @@ async function callClarifyJson(call: {
           node: call.node,
           system: call.system,
           parts,
+          ...(call.responseSchema ? { responseSchema: call.responseSchema } : {}),
           cachePrefix: Boolean(call.contextPrefix),
           ...(call.cacheOwner ? { cacheOwner: call.cacheOwner } : {}),
           maxOutputTokens: call.maxTokens,
           timeoutMs: call.timeoutMs,
           temperature: 0,
-          thinking: 'off',
+          thinking: 'minimal',
         }),
         timeoutPromise,
       ]);
@@ -174,7 +258,7 @@ export async function phraseAsk(
       contextPrefix: buildClarifyContextPrefix(s, person),
       user,
       maxTokens: 300,
-      timeoutMs: CLARIFY_MODEL_TIMEOUT_MS,
+      timeoutMs: getClarifyModelTimeoutMs(),
       ...(cacheOwner ? { cacheOwner } : {}),
     });
     const q = typeof (json as { question?: unknown }).question === 'string' ? (json as { question: string }).question.trim() : '';
@@ -276,7 +360,7 @@ export async function resolveFreeText(
       contextPrefix: buildClarifyContextPrefix(s, person),
       user,
       maxTokens: 300,
-      timeoutMs: CLARIFY_MODEL_TIMEOUT_MS,
+      timeoutMs: getClarifyModelTimeoutMs(),
       ...(cacheOwner ? { cacheOwner } : {}),
     });
     const v = (json as { value?: unknown }).value;
@@ -318,7 +402,7 @@ export async function judgePrashna(
       contextPrefix: buildClarifyContextPrefix(s, person),
       user,
       maxTokens: 100,
-      timeoutMs: CLARIFY_MODEL_TIMEOUT_MS,
+      timeoutMs: getClarifyModelTimeoutMs(),
       ...(cacheOwner ? { cacheOwner } : {}),
     });
     const v = (json as { eligible?: unknown }).eligible;
@@ -327,5 +411,100 @@ export async function judgePrashna(
   } catch (err) {
     console.warn(JSON.stringify({ msg: 'clarify prashna model failed; rules only', error: (err as Error).message.slice(0, 200) }));
     return { result: rules, usage: null };
+  }
+}
+
+/**
+ * Single-turn AI triage for the non-blocking inline Clarify banner (`POST /api/chat/clarify-review`, doc 98).
+ * Decides whether to `proceed` directly to the Oracle OR return ONE gentle, dismissible `suggest` tip + 2-4 chips.
+ * Always fails open to `proceed` on timeout, API failure, or policy-guard violation so users are never blocked.
+ */
+export async function reviewQuestionWithModel(
+  s: Pick<ClarifyState, 'question' | 'asOf' | 'bucket' | 'card' | 'facts' | 'birthPlace' | 'location'>,
+  cls: Pick<ClassifierResult, 'bucket' | 'confidence' | 'slots'>,
+  prisma?: PrismaClient | null,
+  cacheOwner?: CacheOwner,
+): Promise<{ review: ClarifyModelReview | null; usage: Usage | null; driver: 'ai' | 'rules' | 'fail_open' }> {
+  const cfg = clarifyModelConfig();
+  if (cfg.provider === 'off') return { review: null, usage: null, driver: 'rules' };
+  const detectedHorizon = cls.slots.horizon
+    ? typeof cls.slots.horizon.value === 'string'
+      ? cls.slots.horizon.value
+      : `${cls.slots.horizon.value.from} to ${cls.slots.horizon.value.to}`
+    : 'none specified';
+  try {
+    const system = getAgentPrompt('clarify.system', prisma);
+    const userTemplate = getAgentPrompt('clarify.review_user', prisma);
+    const runningPeriod = s.card?.md
+      ? `Running dasha period: ${s.card.md}-${s.card.ad ?? '?'}${s.card.adEnd ? ` until ${s.card.adEnd}` : ''}.`
+      : '';
+    const knownFacts =
+      s.facts && Object.keys(s.facts).length > 0 ? `Confirmed profile facts: ${JSON.stringify(s.facts)}.` : '';
+    const user = renderPromptTemplate(userTemplate, {
+      question: s.question.slice(0, 500),
+      life_area: BUCKETS[cls.bucket]?.displayName ?? cls.bucket,
+      confidence: String(cls.confidence),
+      detected_horizon: detectedHorizon,
+      running_period: runningPeriod,
+      known_facts: knownFacts,
+      as_of: s.asOf,
+    });
+    const { json, usage } = await callClarifyJson({
+      provider: cfg.provider,
+      model: cfg.model,
+      node: 'clarify.review',
+      system,
+      contextPrefix: buildClarifyContextPrefix(s),
+      user,
+      maxTokens: 320,
+      timeoutMs: getClarifyModelTimeoutMs(),
+      responseSchema: CLARIFY_REVIEW_RESPONSE_SCHEMA,
+      ...(cacheOwner ? { cacheOwner } : {}),
+    });
+    const parsed = clarifyReviewZ.safeParse(json);
+    if (!parsed.success) {
+      return { review: null, usage, driver: 'fail_open' };
+    }
+    const d = parsed.data;
+    const bucket: BucketId = d.detected && isBucketId(d.detected.bucket) ? d.detected.bucket : cls.bucket;
+    const detected = {
+      bucket,
+      timeDirection: d.detected?.timeDirection ?? 'unspecified',
+      isTechnicalAstrology: d.detected?.isTechnicalAstrology ?? bucket === 'chart_technical',
+    };
+    if (d.action === 'proceed' || detected.isTechnicalAstrology) {
+      return {
+        review: { action: 'proceed', reason: d.reason || 'model_proceed', suggestion: '', chips: [], detected },
+        usage,
+        driver: 'ai',
+      };
+    }
+    // Policy & conciseness gate on suggestion + chips: any unsafe or bloated output fails open to proceed
+    const words = d.suggestion.split(/\s+/).filter(Boolean).length;
+    if (!d.suggestion || words > 32 || detectTopic(d.suggestion) || BANNED_OUTPUT_RE.test(d.suggestion)) {
+      return { review: null, usage, driver: 'fail_open' };
+    }
+    const safeChips = d.chips.filter(
+      (c) => !detectTopic(c.label) && !detectTopic(c.append) && !BANNED_OUTPUT_RE.test(c.label) && !BANNED_OUTPUT_RE.test(c.append),
+    );
+    return {
+      review: {
+        action: 'suggest',
+        reason: d.reason || 'model_suggest',
+        suggestion: d.suggestion,
+        chips: safeChips,
+        detected,
+      },
+      usage,
+      driver: 'ai',
+    };
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        msg: 'clarify review model failed; failing open to proceed',
+        error: (err as Error).message.slice(0, 200),
+      }),
+    );
+    return { review: null, usage: null, driver: 'fail_open' };
   }
 }

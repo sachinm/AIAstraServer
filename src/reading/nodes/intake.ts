@@ -15,7 +15,7 @@ import { modelFor } from '../llm/models.js';
 import { FORMATS, FRAMES, QUESTION_TYPES, SUBJECT_IDS, horizonRange, isSubjectId, type FormatId, type Horizon, type QuestionType, type SubjectId } from '../packs/frames.js';
 import { PROMPTS } from '../prompts/generated.js';
 import type { Intent, IntentClassification, SafetyFlag, Usage } from '../types.js';
-import { classifyRules, type ClassifierResult } from '../buckets/classifier.js';
+import { classifyRules, extractHorizon, textOf, type ClassifierResult } from '../buckets/classifier.js';
 import { BUCKETS } from '../buckets/taxonomy.js';
 
 const PLANET_WORDS: Array<[string, RegExp]> = [
@@ -107,6 +107,9 @@ export interface IntakeResult {
 }
 
 function parseHorizon(q: string, asOf: string, subjects: SubjectId[], type: QuestionType): { horizon: Horizon; explicit: boolean } {
+  // Reuse classifier's full past + present + future horizon extractor so intake and clarify always agree
+  const extracted = extractHorizon(textOf(q), asOf);
+  if (extracted) return { horizon: extracted.value, explicit: true };
   const l = q.toLowerCase();
   if (/\b(this month|right now|currently|today|this week)\b/.test(l)) return { horizon: 'now', explicit: true };
   if (/\b(3|three) or (6|six) months?\b/.test(l)) return { horizon: '6m', explicit: true };
@@ -376,6 +379,10 @@ export function attachClassification(intent: Intent, c: ClassifierResult, asOf: 
     template: c.template, policy: c.policy, unanswerable: c.unanswerable, questionKind: c.questionKind, source: c.source, ms: c.ms,
   };
   const fellBack = intent.subjects.length === 1 && intent.subjects[0]!.id === 'general_life_direction' && intent.confidence < 0.75;
+  if (c.bucket === 'chart_technical') {
+    const h = c.slots.horizon?.value ?? 'now';
+    return { ...intent, horizon: h, format: 'direct', confidence: Math.max(intent.confidence, 0.95), clarifyText: clarifyTextFor(['general_life_direction'], h, asOf), classification };
+  }
   if (fellBack && c.bucket !== 'unknown' && c.bucket !== 'explain_term' && c.confidence >= 0.7) {
     const sub = c.subBucket ? BUCKETS[c.bucket].subBuckets.find((x) => x.id === c.subBucket) : undefined;
     const frame = sub?.frame ?? BUCKETS[c.bucket].frames[0]!;

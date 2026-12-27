@@ -551,7 +551,7 @@ export function buildTechniqueSubAgentCachePlan(t: TechniqueDef): TechniqueSubAg
       },
       outputCache: {
         primaryTable: 'request_ephemeral',
-        cacheKeyFormula: 'question-scoped turn state (triggers `prewarmOracleReaders` / `prewarmNatalLayers` on `general.clarify`)',
+        cacheKeyFormula: 'question-scoped single-turn banner review (`POST /api/chat/clarify-review` zero-LLM dossier prefetch; speculative LLM prewarm opt-in via CLARIFY_PREWARM_LLM=1)',
         freshness: recipe.freshness,
         scope: recipe.scope,
         outputPiece: recipe.output,
@@ -563,11 +563,11 @@ export function buildTechniqueSubAgentCachePlan(t: TechniqueDef): TechniqueSubAg
         ],
         preRunCacheUploadAndWarm: [
           t.id === 'general.clarify'
-            ? 'Clarify turn (`POST /api/chat/clarify` & `POST /api/chat/prewarm`) launches `prewarmOracleReaders` (Oracle flow) and `prewarmNatalLayers` (Graph/Single flow) in the background while the user answers the clarify chip'
+            ? 'Clarify review (`POST /api/chat/clarify-review`) runs zero-LLM dossier prefetch; speculative LLM prewarm (`prewarmOracleReaders`/`prewarmNatalLayers`) is opt-in (`CLARIFY_PREWARM_LLM=1`, default off)'
             : 'Triggered inline during the chat turn',
         ],
         liveRequestExecution: [
-          `Executes ${t.agents.join(', ')} with a tight budget (${t.id === 'general.clarify' ? '900 ms' : t.id === 'general.validator' ? '2000 ms' : '1500 ms'}) over the question text only`,
+          `Executes ${t.agents.join(', ')} with a tight budget (${t.id === 'general.clarify' ? '2500 ms fail-open' : t.id === 'general.validator' ? '2000 ms' : '1500 ms'}) over the question text only`,
         ],
         invalidationAndRecycleSweep: [
           'Ephemeral turn state; no per-kundli chart cache row written directly',

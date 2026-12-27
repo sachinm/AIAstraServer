@@ -2145,3 +2145,39 @@ export function getHappyHoursChandrashtamaMode(): 'strict' | 'caution_non_major'
 export function getHappyHoursSlowProgressMs(): number {
   return parseClampedIntEnv('HAPPY_HOURS_SLOW_DAY_PROGRESS_MS', 5_000, 1_000, 30_000);
 }
+
+// ── Clarify Agent (docs/reading-engine/98-clarify-agent-current-map-and-redesign.md) ────────
+
+/** Timeout for the single-turn Clarify triage / resolve model call. Env `CLARIFY_MODEL_TIMEOUT_MS` (500–8000; default 2500). */
+export function getClarifyModelTimeoutMs(): number {
+  return parseClampedIntEnv('CLARIFY_MODEL_TIMEOUT_MS', 2500, 500, 8000);
+}
+
+/** Maximum capped clarification turns in legacy card mode (banner mode is always 1). Env `CLARIFY_MAX_TURNS` (1–5; default 1). */
+export function getClarifyMaxTurns(): number {
+  return parseClampedIntEnv('CLARIFY_MAX_TURNS', 1, 1, 5);
+}
+
+/** Primary General Reading clarify UX mode. Env `CLARIFY_UX_MODE` (`banner` | `card`; default `banner`). */
+export function getClarifyUxMode(): 'banner' | 'card' {
+  return process.env.CLARIFY_UX_MODE?.trim().toLowerCase() === 'card' ? 'card' : 'banner';
+}
+
+/**
+ * Whether Clarify triggers speculative paid LLM specialist/reader prewarm before the user commits.
+ * Env `CLARIFY_PREWARM_LLM` (default false — zero-cost dossier/digest prefetch runs instead).
+ */
+export function isClarifyPrewarmLlmEnabled(): boolean {
+  return boolEnv('CLARIFY_PREWARM_LLM', false);
+}
+
+/**
+ * Per-user sliding-window rate limit on unbilled `POST /api/chat/clarify-review` AI calls (fails open to `proceed`).
+ * Env `CLARIFY_REVIEW_RATE_LIMIT_MAX` (1–200; default 15) and `CLARIFY_REVIEW_RATE_LIMIT_WINDOW_MS` (10s–1h; default 10m).
+ */
+export function getClarifyReviewRateLimit(): { max: number; windowMs: number } {
+  return {
+    max: parseClampedIntEnv('CLARIFY_REVIEW_RATE_LIMIT_MAX', 15, 1, 200),
+    windowMs: parseClampedIntEnv('CLARIFY_REVIEW_RATE_LIMIT_WINDOW_MS', 600_000, 10_000, 3_600_000),
+  };
+}
