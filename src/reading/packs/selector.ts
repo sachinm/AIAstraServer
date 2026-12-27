@@ -379,6 +379,11 @@ export function buildEvidencePack(input: BuildPackInput): EvidencePack {
       mentionsPlanets: intent.mentionsPlanets,
       asOf,
     });
+    if (hz.to < asOf && transits && Object.keys(transits.rows).length === 0) {
+      const note = `historical transits for ${hz.from} to ${hz.to} are outside the stored transit snapshot; rely on dashas, annual charts, and natal promise`;
+      missing.push(note);
+      (transits as TransitSection & { coverage_note?: string }).coverage_note = note;
+    }
     if (v2 && transits) {
       // v2 (doc 25 §2.3e): what each natal planet a transit sits on rules, and one line on how to read the row fields
       for (const row of Object.values(transits.rows)) {
@@ -397,7 +402,18 @@ export function buildEvidencePack(input: BuildPackInput): EvidencePack {
   let sections: EvidencePack['sections'] = { base: baseOut, frame: frameSection, detail, varga, arudha, dasha, ...(transits ? { transits } : {}) };
   if (input.digest) {
     const asOfYear = Number(asOf.slice(0, 4));
-    const years = Number.isInteger(asOfYear) && asOfYear > 0 ? [asOfYear - 1, asOfYear, asOfYear + 1] : [];
+    const hzStartYear = Number(hz.from.slice(0, 4));
+    const hzEndYear = Number(hz.to.slice(0, 4));
+    const yearSet = new Set<number>();
+    if (Number.isInteger(asOfYear) && asOfYear > 0) {
+      yearSet.add(asOfYear - 1);
+      yearSet.add(asOfYear);
+      yearSet.add(asOfYear + 1);
+    }
+    if (Number.isInteger(hzStartYear) && Number.isInteger(hzEndYear) && hzStartYear >= 1900 && hzEndYear <= 2120) {
+      for (let y = hzStartYear; y <= Math.min(hzEndYear, hzStartYear + 4); y++) yearSet.add(y);
+    }
+    const years = [...yearSet].sort((a, b) => a - b);
     sections = overlayDigest(sections as Record<string, unknown>, input.digest, {
       activation: input.activation,
       years,

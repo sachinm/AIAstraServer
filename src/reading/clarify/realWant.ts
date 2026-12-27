@@ -16,6 +16,7 @@ export interface RealWant {
 type Row = [id: string, line: string, cue: RegExp];
 
 const GENERAL: Row[] = [
+  ['why_then', 'why that happened during that period', /\bwhy\s+(?:did|was|were|had)\b/i],
   ['why_now', 'why this is happening now', /\bwhy\b/i],
   ['what_can_i_do', 'what they can do about it', /\b(what (?:can|should) i do|how (?:can|do) i|what to do|help me)\b/i],
   ['when_does_it_ease', 'when it eases', /\b(when (?:will|does) (?:it|this|things?) (?:ease|end|get better|improve|change|pass)|how long)\b/i],
@@ -87,8 +88,16 @@ const BY_BUCKET: Partial<Record<BucketId, { rows: Row[]; sensitive: string }>> =
 };
 
 /** The clearest real want in the question's words, or null when no rule matches. */
-export function inferRealWant(question: string, bucket: BucketId | undefined | null): RealWant | null {
+export function inferRealWant(
+  question: string,
+  bucket: BucketId | undefined | null,
+  opts: { isPast?: boolean } = {},
+): RealWant | null {
   const b = bucket ? BY_BUCKET[bucket] : undefined;
   const hit = (b?.rows ?? []).find(([, , cue]) => cue.test(question)) ?? GENERAL.find(([, , cue]) => cue.test(question));
-  return hit ? { id: hit[0], line: hit[1], sensitive: b?.sensitive ?? null } : null;
+  if (!hit) return null;
+  if (opts.isPast && hit[0] === 'why_now') {
+    return { id: 'why_then', line: 'why that happened during that period', sensitive: b?.sensitive ?? null };
+  }
+  return { id: hit[0], line: hit[1], sensitive: b?.sensitive ?? null };
 }

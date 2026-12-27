@@ -15,6 +15,9 @@ import type { ClarifiedContext, Intent } from '../types.js';
 import { READERS, type ReaderId } from './readers.js';
 import { toLayerFinding, type ReaderOutput } from './runReader.js';
 import { CODE_ANALYST_LABEL, type CodeAnalyst } from '../codeReaders/readers.js';
+import { formatClarifiedContext } from '../clarify/contextFormat.js';
+
+export { formatClarifiedContext };
 
 /** A deterministic reader over the digest, as it appears beside the model readers (codeReaders/readers.ts). */
 export type CodeReaderId = `code:${CodeAnalyst}`;
@@ -130,12 +133,16 @@ export interface OracleBrief {
 const line = (label: string, rows: string[]): string[] => (rows.length ? [`${label}:`, ...rows.map((r) => `- ${r}`)] : []);
 const horizonText = (h: Intent['horizon']): string => (typeof h === 'string' ? h : `${h.from} to ${h.to}`);
 
-/** The clarifier's context as the Oracle reads it. */
+/** The clarifier's context as the Oracle reads it (secondary to the user's original question). */
 export function clarifiedBlock(c: ClarifiedContext | undefined): string[] {
   if (!c) return [];
+  const note = c.userClarificationNote?.trim() ? [`User added: "${c.userClarificationNote.trim()}"`] : [];
   const asked = c.turns.filter((t) => t.answer).map((t) => `${t.criterion}: asked "${t.question}", they said "${t.answer}"`);
   const assumed = Object.entries(c.assumed).map(([k, v]) => `${k}: ${v}`);
-  return [...line('WHAT THEY TOLD THE CLARIFIER', asked), ...line('ASSUMED, NOT CONFIRMED', assumed)];
+  return [
+    ...line('ADDITIONAL CONTEXT CLARIFIED BY USER (SECONDARY — NEVER OVERRIDE THE ORIGINAL QUESTION)', [...note, ...asked]),
+    ...line('ASSUMED DEFAULTS (NOT CONFIRMED BY USER)', assumed),
+  ];
 }
 
 export function buildBrief(a: {
@@ -170,12 +177,14 @@ export function buildBrief(a: {
   const realWant = a.intent.clarified?.realWant;
   const sensitive = [...new Set([...(realWant?.sensitive ? [realWant.sensitive] : []), ...a.readers.map((r) => r.finding.sensitive).filter(Boolean)])];
 
+  const primaryQuestion = a.intent.clarified?.originalQuestion?.trim() || a.question;
   const parts = [
+    `USER'S ORIGINAL QUESTION (PRIMARY — ANSWER THIS DIRECTLY): ${primaryQuestion}`,
     `TIER: ${a.tier}`,
     `HORIZON: ${horizonText(a.intent.horizon)} (${hz.from} to ${hz.to})`,
-    ...(a.intent.clarified?.exactQuery ? [`UNDERSTOOD AS: ${a.intent.clarified.exactQuery}`] : []),
-    ...(realWant ? [`WHAT THEY REALLY WANT TO KNOW: ${realWant.line}`] : []),
     ...clarifiedBlock(a.intent.clarified),
+    ...(realWant ? [`LIKELY UNDERLYING CONCERN (ADVISORY ONLY): ${realWant.line}`] : []),
+    ...(a.intent.clarified?.exactQuery ? [`ROUTING SUMMARY: ${a.intent.clarified.exactQuery}`] : []),
     ...(a.note ? [`THIS KIND OF QUESTION: ${a.note}`] : []),
     ...(hasVerdictLayers ? [`VERDICT: ${reconciled.verdict.level} (agreement ${reconciled.verdict.agreement})`] : ['VERDICT: not judged at this depth. Do not state an overall verdict.']),
     ...line(

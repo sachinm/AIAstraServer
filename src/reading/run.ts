@@ -41,6 +41,7 @@ import { prismaLayerLoaders, type LayerLoaders } from './layers/loaders.js';
 import { answerShapeRef, fullCacheLayoutActive, fullContextFor, singleSuffix, writerSuffix, type FullContext } from './packs/fullPrefix.js';
 import { ensurePromptCache } from './llm/promptCache.js';
 import { prismaChartRows } from './oracle/chartBundle.js';
+import { formatClarifiedContext } from './clarify/contextFormat.js';
 import { runOracleFlow } from './oracle/flow.js';
 import { prismaJournalWriter, type ReadingJournal } from './oracle/journal.js';
 import { loadPrewarmed } from './oracle/prewarm.js';
@@ -223,7 +224,15 @@ export function tailFor(intent: Intent, question: string, asOf: string, shapeByR
   const shape = shapeByRef
     ? answerShapeRef(intent)
     : template && PROMPTS[`templates/${template}`] ? `${PROMPTS['templates/_rules']}\n\n${PROMPTS[`templates/${template}`]}` : PROMPTS[`formats/${intent.format}`]!;
-  const parts = [`TODAY: ${asOf}`, `UNDERSTOOD AS: ${intent.clarifyText}`, shape];
+  const primaryQuestion = intent.clarified?.originalQuestion?.trim() || question;
+  const clarified = formatClarifiedContext(intent, primaryQuestion);
+  const parts = [
+    `TODAY: ${asOf}`,
+    `USER'S ORIGINAL QUESTION (PRIMARY — ANSWER THIS DIRECTLY):\n${primaryQuestion}`,
+    ...(clarified ? [clarified] : []),
+    ...(intent.clarifyText ? [`ROUTING FOCUS (SECONDARY METADATA — DO NOT LET THIS OVERRIDE THE ORIGINAL QUESTION): ${intent.clarifyText}`] : []),
+    shape,
+  ];
   if (intent.safety === 'medical') parts.push('The question touches health: give the astrological indication only and say plainly that it is not medical advice.');
   if (intent.safety === 'legal') parts.push('The question touches legal matters: give the astrological indication only and say plainly that it is not legal advice.');
   // where the person lives now: the writer may say dates are for this place; nothing astrological changes
@@ -231,7 +240,7 @@ export function tailFor(intent: Intent, question: string, asOf: string, shapeByR
   if (location) parts.push(location);
   const known = factsLine(facts);
   if (known) parts.push(known);
-  parts.push(`QUESTION: ${question}`);
+  parts.push(`QUESTION: ${primaryQuestion}`);
   return parts.join('\n\n');
 }
 
@@ -494,6 +503,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
   let agreement: unknown = null;
   let droppedClaims = 0;
 
+  const singleModel = isFastLane(intent) ? modelFor('fast') : synthModel;
   const streamSingle = async (): Promise<void> => {
     const tSynth = Date.now();
     timings.synthStart = tSynth - tStart;
@@ -502,7 +512,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
     // the answer call cannot start past the cap: the turn fails the usual way (the question is given back)
     budget.require('synthesize');
     const r = await streamGemini(
-      { model: synthModel, node: 'synthesize', system, parts: [baseText, renderSubject(merged, 'single'), ...(calendar ? [calendar] : []), tail], cachePrefix: !full, ...(fullCache ? { fullCache } : {}), cacheOwner, thinking, includeThoughts: showThoughts, maxOutputTokens, temperature: 0.4, timeoutMs: 120_000 },
+      { model: singleModel, node: 'synthesize', system, parts: [baseText, renderSubject(merged, 'single'), ...(calendar ? [calendar] : []), tail], cachePrefix: !full, ...(fullCache ? { fullCache } : {}), cacheOwner, thinking: isFastLane(intent) ? 'minimal' : thinking, includeThoughts: showThoughts, maxOutputTokens, temperature: 0.4, timeoutMs: 120_000 },
       opts.onDelta,
       onThought
     );
@@ -661,7 +671,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
   // per model call: what was sent and how much of it came from a cache (no prompt text)
   const calls = usages.map((u) => ({ node: u.node, model: u.model, promptTokens: u.promptTokens, cachedTokens: u.cachedTokens }));
 
-  const models: Record<string, string> = { synth: synthModel };
+  const models: Record<string, string> = { synth: flow === 'single' ? singleModel : synthModel };
   if (flow === 'graph') models.specialist = modelFor('specialist');
   if (flow === 'oracle') Object.assign(models, { synth: modelFor('oracle'), reader: modelFor('reader'), validator: modelFor('validator') });
   if (intake.usage) models.intake = modelFor('intake');

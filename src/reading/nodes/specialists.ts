@@ -22,6 +22,7 @@ import { factsLine, readerSuffix, type FullContext } from '../packs/fullPrefix.j
 import { FRAMES, horizonRange, type SubjectId } from '../packs/frames.js';
 import { detectTopic } from '../policy/declined.js';
 import { PROMPTS } from '../prompts/generated.js';
+import { formatClarifiedContext } from '../clarify/contextFormat.js';
 import type { Intent, Usage } from '../types.js';
 import type { CodeAnalyst } from '../codeReaders/readers.js';
 
@@ -314,6 +315,8 @@ function tailV2(a: { analyst: SpecialistAnalyst; subject: SubjectId; pack: Evide
   const hz = a.intent.horizon;
   const kf = a.pack.keyFrame;
   const known = factsLine(a.facts);
+  const clarified = formatClarifiedContext(a.intent, a.question);
+  const primaryQuestion = a.intent.clarified?.originalQuestion?.trim() || a.question;
   return [
     `TODAY: ${a.asOf}`,
     `ANALYST: ${a.analyst}`,
@@ -328,7 +331,8 @@ function tailV2(a: { analyst: SpecialistAnalyst; subject: SubjectId; pack: Evide
     '- culprits and contributors are planet codes (Su Mo Ma Me Ju Ve Sa Ra Ke) that appear in the pack, at most 4 each, strongest first. A planet appears in only one list. form is one sentence (promise reader only; others leave it empty).',
     '- Keep the JSON complete: shorter claims are better than a cut-off answer.',
     ...(known ? [known] : []),
-    `QUESTION: ${a.question}`,
+    ...(clarified ? [clarified] : []),
+    `QUESTION: ${primaryQuestion}`,
   ].join('\n');
 }
 
@@ -375,11 +379,13 @@ export function analystsFor(intent: Intent): SpecialistAnalyst[] {
   return out;
 }
 
-/** Fast lane: one subject, short horizon, simple question type → skip the specialists, go straight to the answer. */
+/** Fast lane: one subject, short horizon, simple question type (or direct technical chart/dasha lookup) → skip specialists, go straight to one fast call. */
 export function isFastLane(intent: Intent): boolean {
   if (process.env.READING_FAST_LANE?.trim() === '0') return false;
   // a prashna-eligible confirmed question is read by the graph, so the prashna vote is cast (doc 28 §5)
   if (intent.prashna?.eligible) return false;
+  // Direct technical astrology / dasha lookups ("what is my dasha right now?") skip 4-11 specialist fan-out (doc 98)
+  if (intent.classification?.bucket === 'chart_technical') return true;
   const short = intent.horizon === 'now' || intent.horizon === '3m' || intent.horizon === '6m';
   return intent.subjects.length === 1 && short && (intent.questionType === 'yes_no' || intent.questionType === 'explain_term');
 }
@@ -406,6 +412,8 @@ export async function runSpecialist(args: {
   const budget = specialistBudget(model);
   const v2 = readingFindingsV2();
   const known = factsLine(args.facts);
+  const clarified = formatClarifiedContext(intent, args.question);
+  const primaryQuestion = intent.clarified?.originalQuestion?.trim() || args.question;
   const tail = v2 ? tailV2({ ...args, analyst }) : [
     `TODAY: ${args.asOf}`,
     `ANALYST: ${analyst}`,
@@ -414,7 +422,8 @@ export async function runSpecialist(args: {
     `Return at most ${analyst === 'annual' || analyst === 'prashna' ? 6 : 8} claims and at most 12 windows. Each claim is one sentence of at most 200 characters about this chart and lists 1-4 evidence ids copied exactly from the pack as dot paths (for example detail.houses.10.lord). Each claim weight is 1, 2 or 3. Dates must come from the pack. Keep the JSON complete: shorter claims are better than a cut-off answer.`,
     'Tag every claim with the tradition whose rule you applied (parashara, jaimini, nakshatra, kp_starlord). Give layerScore: your layer as one signed strength from -3 (clearly denied or obstructed) to +3 (clearly promised or supported), 0 when balanced.',
     ...(known ? [known] : []),
-    `QUESTION: ${args.question}`,
+    ...(clarified ? [clarified] : []),
+    `QUESTION: ${primaryQuestion}`,
   ].join('\n');
   const r = await callGemini({
     model,
