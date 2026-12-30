@@ -30,6 +30,8 @@ export type SubAgentId =
   | 'addendum'
   | 'synthesize'
   | 'clarify'
+  | 'chart_lookup'
+  | 'utility_responder'
   | 'validator'
   | 'intake'
   | 'code:varga_dynamics'
@@ -332,6 +334,26 @@ const RAW_SUBAGENT_DIGEST_SPECS: Record<SubAgentId, RawSubAgentDigestSpec> = {
     cachePromptPrefix: true,
     cacheOutput: 'memory',
   },
+  chart_lookup: {
+    id: 'chart_lookup',
+    techniqueId: 'general.chart_lookup',
+    sections: ['house', 'planet', 'yoga', 'point', 'annual', 'star'],
+    vargas: ['D1', 'D9', 'D10'],
+    tableTypes: [],
+    usesActivation: true,
+    cachePromptPrefix: false,
+    cacheOutput: 'none',
+  },
+  utility_responder: {
+    id: 'utility_responder',
+    techniqueId: 'general.utility_lookup',
+    sections: [],
+    vargas: [],
+    tableTypes: [],
+    usesActivation: false,
+    cachePromptPrefix: false,
+    cacheOutput: 'none',
+  },
   validator: {
     id: 'validator',
     sections: [],
@@ -621,6 +643,8 @@ const DEFAULT_TECHNIQUE_BY_SUBAGENT: Partial<Record<SubAgentId, string>> = {
   addendum: 'general.oracle',
   synthesize: 'general.oracle',
   clarify: 'general.clarify',
+  chart_lookup: 'general.chart_lookup',
+  utility_responder: 'general.utility_lookup',
   validator: 'general.validator',
   intake: 'general.intake',
 };

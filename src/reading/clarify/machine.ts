@@ -158,6 +158,30 @@ export interface ClarifyState {
   reviewAction?: 'proceed' | 'suggest' | 'safety_gate';
   /** true when the user dismissed / ignored the suggestion banner and asked as-is */
   dismissed?: boolean;
+  /** true when the user clicked "Skip all" or skipped Q1 to bypass the entire question set */
+  skipAll?: boolean;
+  /** Clarify v2 urgency level (`normal` | `high`) */
+  urgency?: 'normal' | 'high';
+  /** Clarify v2 canonical 12-value analytics question type */
+  questionType?: import('./questionTypes.js').QuestionType;
+  /** Clarify v2 short snake_case question subtype */
+  questionSubtype?: string;
+  /** Clarify v2 multi-agent execution flow chosen for this prompt */
+  flowRoute?: import('./questionTypes.js').ClarifyFlowRoute;
+  /** Clarify v2 registered techniques selected for this prompt */
+  selectedTechniques?: import('./questionTypes.js').RoutableChatTechnique[];
+  /** Clarify v2 stored-slice hints for cheap technical/utility flows */
+  lookupSlices?: import('./questionTypes.js').LookupSlice[];
+  /** Clarify v2 additive 1-sentence intent synthesis (advisory only) */
+  synthesizedIntent?: string | null;
+  /** Clarify v2 distinct sub-questions decomposed from a compound prompt */
+  decomposedQuestions?: import('./types.js').DecomposedSubQuestion[];
+  /** Clarify v2 answers mapped to specific purpose-explicit questions */
+  answeredQuestions?: Array<{ id: string; slot: string; question: string; answer: string }>;
+  /** Clarify v2 outcome tag for analytics */
+  clarifyOutcome?: import('./questionTypes.js').ClarifyOutcome;
+  /** General Reading chat (Parent) vs Dashboard Card chat (Child) */
+  questionSource?: import('./questionTypes.js').QuestionSource;
   /** optional extra free-text context added by the user alongside their original question */
   userClarificationNote?: string | null;
   createdAt: number;

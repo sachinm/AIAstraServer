@@ -136,13 +136,36 @@ const horizonText = (h: Intent['horizon']): string => (typeof h === 'string' ? h
 /** The clarifier's context as the Oracle reads it (secondary to the user's original question). */
 export function clarifiedBlock(c: ClarifiedContext | undefined): string[] {
   if (!c) return [];
+  const out: string[] = [];
+  if (c.decomposedQuestions && c.decomposedQuestions.length >= 2) {
+    out.push(
+      ...line(
+        "DISTINCT QUESTIONS IDENTIFIED IN USER'S PROMPT (ADDRESS EACH CLEARLY)",
+        c.decomposedQuestions.map((dq, i) => `${i + 1}. ${dq.text} (${dq.timeDirection})`),
+      ),
+    );
+  }
+  if (c.urgency === 'high') {
+    out.push(
+      'USER TONE / URGENCY NOTE: User wants a crisp, direct answer immediately — lead with the bottom-line answer in the first 2 sentences with zero preamble.',
+    );
+  }
+  if (c.dismissed || c.skipAll) {
+    out.push(
+      'SKIPPED CLARIFICATION NOTE: User chose to skip optional clarifying questions; answer directly from their original question and chart/profile defaults without asking clarifying questions back.',
+    );
+  }
   const note = c.userClarificationNote?.trim() ? [`User added: "${c.userClarificationNote.trim()}"`] : [];
+  const answered = (c.answeredQuestions ?? [])
+    .filter((a) => a.answer?.trim())
+    .map((a) => `${a.slot}: asked "${a.question}", they said "${a.answer.trim()}"`);
   const asked = c.turns.filter((t) => t.answer).map((t) => `${t.criterion}: asked "${t.question}", they said "${t.answer}"`);
   const assumed = Object.entries(c.assumed).map(([k, v]) => `${k}: ${v}`);
-  return [
-    ...line('ADDITIONAL CONTEXT CLARIFIED BY USER (SECONDARY — NEVER OVERRIDE THE ORIGINAL QUESTION)', [...note, ...asked]),
+  out.push(
+    ...line('ADDITIONAL CONTEXT CLARIFIED BY USER (SECONDARY — NEVER OVERRIDE THE ORIGINAL QUESTION)', [...note, ...answered, ...asked]),
     ...line('ASSUMED DEFAULTS (NOT CONFIRMED BY USER)', assumed),
-  ];
+  );
+  return out;
 }
 
 export function buildBrief(a: {
@@ -183,8 +206,8 @@ export function buildBrief(a: {
     `TIER: ${a.tier}`,
     `HORIZON: ${horizonText(a.intent.horizon)} (${hz.from} to ${hz.to})`,
     ...clarifiedBlock(a.intent.clarified),
+    ...(a.intent.clarified?.synthesizedIntent ? [`SYNTHESIZED INTENT (ADVISORY ONLY): ${a.intent.clarified.synthesizedIntent}`] : []),
     ...(realWant ? [`LIKELY UNDERLYING CONCERN (ADVISORY ONLY): ${realWant.line}`] : []),
-    ...(a.intent.clarified?.exactQuery ? [`ROUTING SUMMARY: ${a.intent.clarified.exactQuery}`] : []),
     ...(a.note ? [`THIS KIND OF QUESTION: ${a.note}`] : []),
     ...(hasVerdictLayers ? [`VERDICT: ${reconciled.verdict.level} (agreement ${reconciled.verdict.agreement})`] : ['VERDICT: not judged at this depth. Do not state an overall verdict.']),
     ...line(

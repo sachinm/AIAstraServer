@@ -211,12 +211,20 @@ model Message {
   chat_id    String
   question   String
   ai_answer  String      @map("ai_answer")
+  /// M63 (Clarify v2): non-PII analytics tags populated per question for product & cost reporting
+  kundli_id        String?     @map("kundli_id")
+  question_type    String?     @map("question_type")
+  question_subtype String?     @map("question_subtype")
+  routed_flow      String?     @map("routed_flow")
+  clarify_outcome  String?     @map("clarify_outcome")
+  question_source  String?     @default("general_chat") @map("question_source")
   created_at DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   chat       Chat        @relation(fields: [chat_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   chatLog    ChatLog?
   readingRun ReadingRun?
 
   @@index([chat_id], map: "idx_messages_chat_id")
+  @@index([kundli_id, question_type, created_at(sort: Desc)], map: "idx_messages_kundli_qtype")
   @@map("messages")
 }
 
@@ -512,6 +520,13 @@ model ReadingRun {
   message_id          String?   @unique @map("message_id")
   status              String
   question            String
+  /// M63 (Clarify v2): non-PII analytics tags populated per question for product & cost reporting
+  kundli_id        String?     @map("kundli_id")
+  question_type    String?     @map("question_type")
+  question_subtype String?     @map("question_subtype")
+  routed_flow      String?     @map("routed_flow")
+  clarify_outcome  String?     @map("clarify_outcome")
+  question_source  String?     @default("general_chat") @map("question_source")
   intent              Json?
   intent_confirmed    Json?     @map("intent_confirmed")
   facts_version       Int?      @map("facts_version")
@@ -541,6 +556,8 @@ model ReadingRun {
 
   @@index([user_id, created_at(sort: Desc)], map: "reading_runs_user_created")
   @@index([chat_id], map: "reading_runs_chat")
+  @@index([question_type, routed_flow, created_at(sort: Desc)], map: "idx_reading_runs_qtype_flow")
+  @@index([kundli_id, created_at(sort: Desc)], map: "idx_reading_runs_kundli_created")
   @@map("reading_runs")
 }
 
@@ -789,6 +806,13 @@ model ReadingTrace {
   clarify_monitor Json?             @map("clarify_monitor")
   /// M35 (docs/admin/06): tables written during this query ({ table, count })
   tables_written  Json?             @map("tables_written")
+  /// M63 (Clarify v2): non-PII analytics tags populated per question for product & cost reporting
+  kundli_id        String?     @map("kundli_id")
+  question_type    String?     @map("question_type")
+  question_subtype String?     @map("question_subtype")
+  routed_flow      String?     @map("routed_flow")
+  clarify_outcome  String?     @map("clarify_outcome")
+  question_source  String?     @default("general_chat") @map("question_source")
   started_at      DateTime          @map("started_at") @db.Timestamptz(6)
   ended_at       DateTime?          @map("ended_at") @db.Timestamptz(6)
   user           Auth               @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -800,6 +824,7 @@ model ReadingTrace {
   @@index([clarify_run_id], map: "reading_traces_clarify")
   @@index([flow, started_at(sort: Desc)], map: "reading_traces_flow_started")
   @@index([bucket, started_at(sort: Desc)], map: "reading_traces_bucket_started")
+  @@index([question_type, routed_flow, started_at(sort: Desc)], map: "idx_reading_traces_qtype_flow")
   @@map("reading_traces")
 }
 
@@ -1861,4 +1886,75 @@ model TransitTimezonePlace {
 
   @@index([canonical_sky_place_key], map: "idx_transit_tz_places_canonical")
   @@map("transit_timezone_places")
+}
+
+/// M63: Pre-release & continuous Clarify Agent v2 benchmark runs (synthetic golden prompts, zero user PII).
+/// Populated by CLI (`evals/clarify/run.ts --save-db`) and Admin Panel (`Engine > Clarify Benchmark`).
+model ClarifyBenchmarkRun {
+  id                    String                 @id @default(dbgenerated("(uuid_generate_v4())::text"))
+  created_at            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  run_label             String                 @map("run_label")
+  /// cli | admin | ci
+  trigger_source        String                 @default("cli") @map("trigger_source")
+  actor_admin_id        String?                @map("actor_admin_id")
+  model_key             String                 @map("model_key")
+  lookup_model_key      String?                @map("lookup_model_key")
+  /// gemini | bedrock | rules
+  provider              String
+  /// live | offline
+  mode                  String                 @default("live")
+  total_cases           Int                    @map("total_cases")
+  passed_cases          Int                    @map("passed_cases")
+  avg_score_pct         Float                  @map("avg_score_pct")
+  critical_fails        Int                    @map("critical_fails")
+  silent_proceed_pct    Float                  @map("silent_proceed_pct")
+  cheap_lane_accuracy_pct Float                @map("cheap_lane_accuracy_pct")
+  p50_ms                Int                    @map("p50_ms")
+  p95_ms                Int                    @map("p95_ms")
+  total_cost_usd        Float                  @default(0) @map("total_cost_usd")
+  cost_per_1k_usd       Float                  @default(0) @map("cost_per_1k_usd")
+  gate_passed           Boolean                @default(false) @map("gate_passed")
+  rubric_averages       Json                   @default("{}") @map("rubric_averages")
+  notes                 String?
+  cases                 ClarifyBenchmarkCase[]
+
+  @@index([created_at(sort: Desc)], map: "idx_clarify_bench_runs_created")
+  @@index([model_key, created_at(sort: Desc)], map: "idx_clarify_bench_runs_model_created")
+  @@map("clarify_benchmark_runs")
+}
+
+/// M63: Per-case verbatim Clarify Agent v2 benchmark log row (synthetic golden prompts, zero user PII).
+model ClarifyBenchmarkCase {
+  id                   String              @id @default(dbgenerated("(uuid_generate_v4())::text"))
+  run_id               String              @map("run_id")
+  case_id              String              @map("case_id")
+  category             String
+  case_prompt          String              @map("case_prompt")
+  expected_spec        Json                @default("{}") @map("expected_spec")
+  clarify_action       String              @map("clarify_action")
+  question_type        String?             @map("question_type")
+  flow_route           String?             @map("flow_route")
+  urgency_level        String?             @map("urgency_level")
+  reflection_text      String?             @map("reflection_text")
+  ack_line             String?             @map("ack_line")
+  decomposed_items     Json                @default("[]") @map("decomposed_items")
+  asked_items          Json                @default("[]") @map("asked_items")
+  lookup_slices        Json                @default("[]") @map("lookup_slices")
+  routed_techniques    Json                @default("[]") @map("routed_techniques")
+  raw_response_json    Json                @default("{}") @map("raw_response_json")
+  lookup_response_text String?             @map("lookup_response_text")
+  score_total          Int                 @map("score_total")
+  score_max            Int                 @default(100) @map("score_max")
+  score_pct            Float               @map("score_pct")
+  passed               Boolean             @default(false)
+  critical_fails       Json                @default("[]") @map("critical_fails")
+  rubric_breakdown     Json                @default("{}") @map("rubric_breakdown")
+  latency_ms           Int                 @default(0) @map("latency_ms")
+  est_cost_usd         Float               @default(0) @map("est_cost_usd")
+  created_at           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  run                  ClarifyBenchmarkRun @relation(fields: [run_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "clarify_benchmark_cases_run_fkey")
+
+  @@index([run_id, case_id], map: "idx_clarify_bench_cases_run_case")
+  @@index([category, passed], map: "idx_clarify_bench_cases_cat_passed")
+  @@map("clarify_benchmark_cases")
 }

@@ -41,17 +41,24 @@ export const PRICES: Record<string, { in: number; out: number; cached: number }>
   'gemini-2.5-flash-lite': { in: 0.1, out: 0.4, cached: 0.01 },
   'gemini-2.0-flash': { in: 0.1, out: 0.4, cached: 0.025 },
   'gemini-3.1-flash-lite': { in: 0.25, out: 1.5, cached: 0.025 },
+  'gemini-3.1-flash-lite-preview': { in: 0.25, out: 1.5, cached: 0.025 },
   'gemini-3.5-flash-lite': { in: 0.3, out: 2.5, cached: 0.03 },
+  'gemma-4-26b-a4b-it': { in: 0.1, out: 0.3, cached: 0.1 },
+  'gemma-4-31b-it': { in: 0.15, out: 0.4, cached: 0.15 },
   'gemini-3.8-flash': { in: 0.75, out: 3.75, cached: 0.075 },
   'gemini-3.6-flash': { in: 0.75, out: 3.75, cached: 0.075 },
   'gemini-3.1-pro-preview': { in: 2.0, out: 12.0, cached: 0.2 },
   'gemini-4-argon': { in: 2.0, out: 10.0, cached: 0.1 },
-  // Amazon Bedrock open-weight clarify/triage models (US on-demand pricing, USD per 1M tokens)
+  // Amazon Bedrock open-weight & low-cost clarify/lookup models (US on-demand pricing, USD per 1M tokens)
   'bedrock:google.gemma-3-27b-it': { in: 0.23, out: 0.38, cached: 0.23 },
   'bedrock:google.gemma-3-12b-it': { in: 0.09, out: 0.29, cached: 0.09 },
   'bedrock:google.gemma-3-4b-it': { in: 0.04, out: 0.08, cached: 0.04 },
   'bedrock:openai.gpt-oss-120b-1:0': { in: 0.15, out: 0.6, cached: 0.15 },
   'bedrock:openai.gpt-oss-20b-1:0': { in: 0.07, out: 0.3, cached: 0.07 },
+  'bedrock:amazon.nova-micro-v1:0': { in: 0.035, out: 0.14, cached: 0.035 },
+  'bedrock:amazon.nova-lite-v1:0': { in: 0.06, out: 0.24, cached: 0.06 },
+  'bedrock:anthropic.claude-haiku-4-5-20251001-v1:0': { in: 1.0, out: 5.0, cached: 0.1 },
+  'bedrock:us.anthropic.claude-haiku-4-5-20251001-v1:0': { in: 1.0, out: 5.0, cached: 0.1 },
 };
 
 /** Announced repricings (ai.google.dev/gemini-api/docs/pricing, read 2026-11-01), newest first; the first whose date has passed wins. */

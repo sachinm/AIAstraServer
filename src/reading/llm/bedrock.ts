@@ -105,18 +105,77 @@ async function converseJson(call: BedrockJsonCall): Promise<{ json: unknown; usa
   }
 }
 
-/** "gemini:gemini-2.5-flash-lite" | "bedrock:openai.gpt-oss-20b-1:0" -> provider + model; "off" disables the model step. */
-export function clarifyModelConfig(): { provider: 'bedrock' | 'gemini' | 'off'; model: string } {
-  const raw = process.env.READING_MODEL_CLARIFY?.trim();
-  if (!raw) return { provider: 'off', model: DEFAULT_CLARIFY_MODEL };
-  const lower = raw.toLowerCase();
-  if (lower === 'off' || lower === 'none') return { provider: 'off', model: DEFAULT_CLARIFY_MODEL };
-  if (lower === 'gemini' || lower === 'gemini:auto') return { provider: 'gemini', model: DEFAULT_CLARIFY_GEMINI_MODEL };
+/** One Converse call that returns plain text (used by cheap technical/utility lookup flows when configured on Bedrock). */
+export function callBedrockText(call: BedrockJsonCall): Promise<{ text: string; usage: Usage }> {
+  return traceModelCall(call.node, `bedrock:${call.model}`, () => converseText(call));
+}
+
+async function converseText(call: BedrockJsonCall): Promise<{ text: string; usage: Usage }> {
+  const t0 = Date.now();
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), call.timeoutMs);
+  try {
+    const out = await bedrock().send(
+      new ConverseCommand({
+        modelId: call.model,
+        system: [{ text: call.system }],
+        messages: [{ role: 'user', content: [{ text: call.user }] }],
+        inferenceConfig: { maxTokens: call.maxTokens, temperature: 0 },
+        ...(call.reasoningEffort && supportsReasoningEffort(call.model) ? { additionalModelRequestFields: { reasoning_effort: call.reasoningEffort } } : {}),
+      }),
+      { abortSignal: ac.signal }
+    );
+    const blocks = out.output?.message?.content ?? [];
+    const text = blocks.map((b) => ('text' in b && typeof b.text === 'string' ? b.text : '')).join('').trim();
+    const usage: Usage = {
+      node: call.node,
+      model: `bedrock:${call.model}`,
+      promptTokens: out.usage?.inputTokens ?? 0,
+      cachedTokens: out.usage?.cacheReadInputTokens ?? 0,
+      outputTokens: out.usage?.outputTokens ?? 0,
+      thoughtTokens: 0,
+      ms: Date.now() - t0,
+    };
+    return { text, usage };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Parses provider-prefixed model strings: "gemini:gemini-2.5-flash-lite" | "bedrock:google.gemma-3-27b-it" | "off". */
+export function parseProviderModelConfig(
+  raw: string | undefined | null,
+  defaults: { gemini: string; bedrock: string },
+): { provider: 'bedrock' | 'gemini' | 'off'; model: string } {
+  const trimmed = raw?.trim();
+  if (!trimmed) return { provider: 'off', model: defaults.bedrock };
+  const lower = trimmed.toLowerCase();
+  if (lower === 'off' || lower === 'none') return { provider: 'off', model: defaults.bedrock };
+  if (lower === 'gemini' || lower === 'gemini:auto') return { provider: 'gemini', model: defaults.gemini };
   if (lower.startsWith('gemini:')) {
-    const model = raw.slice('gemini:'.length).trim() || DEFAULT_CLARIFY_GEMINI_MODEL;
+    const model = trimmed.slice('gemini:'.length).trim() || defaults.gemini;
     return { provider: 'gemini', model };
   }
-  if (lower.startsWith('gemini-')) return { provider: 'gemini', model: raw };
-  if (raw.startsWith('bedrock:')) return { provider: 'bedrock', model: raw.slice('bedrock:'.length) || DEFAULT_CLARIFY_MODEL };
-  return { provider: 'bedrock', model: raw };
+  if (lower.startsWith('gemini-')) return { provider: 'gemini', model: trimmed };
+  if (trimmed.startsWith('bedrock:')) return { provider: 'bedrock', model: trimmed.slice('bedrock:'.length) || defaults.bedrock };
+  return { provider: 'bedrock', model: trimmed };
+}
+
+/** "gemini:gemini-2.5-flash-lite" | "bedrock:openai.gpt-oss-20b-1:0" -> provider + model; "off" disables the model step. */
+export function clarifyModelConfig(): { provider: 'bedrock' | 'gemini' | 'off'; model: string } {
+  return parseProviderModelConfig(process.env.READING_MODEL_CLARIFY, {
+    gemini: DEFAULT_CLARIFY_GEMINI_MODEL,
+    bedrock: DEFAULT_CLARIFY_MODEL,
+  });
+}
+
+/** Low-cost model config for dedicated `technical_chart_lane` and `utility_panchang_lane` flows. */
+export function chartLookupModelConfig(): { provider: 'bedrock' | 'gemini'; model: string } {
+  const raw = process.env.READING_MODEL_CHART_LOOKUP?.trim() || 'gemini:gemini-3.1-flash-lite';
+  const parsed = parseProviderModelConfig(raw, {
+    gemini: 'gemini-3.1-flash-lite',
+    bedrock: 'google.gemma-3-27b-it',
+  });
+  if (parsed.provider === 'off') return { provider: 'gemini', model: 'gemini-3.1-flash-lite' };
+  return { provider: parsed.provider, model: parsed.model };
 }

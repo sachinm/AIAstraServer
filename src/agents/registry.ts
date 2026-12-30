@@ -7,7 +7,7 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { getHappyHoursAiModel, getSelfPersonalizerModel } from '../config/env.js';
-import { clarifyModelConfig } from '../reading/llm/bedrock.js';
+import { chartLookupModelConfig, clarifyModelConfig } from '../reading/llm/bedrock.js';
 import { modelFor, PRICE_TABLE_VERSION, priceFor, usageCostUsd, type ModelRole } from '../reading/llm/models.js';
 import { techniqueById } from '../techniques/catalog.js';
 import { categoryOfSubject } from '../techniques/categories.js';
@@ -72,14 +72,48 @@ export const AGENTS: AgentDef[] = [
   ...CODE_READERS.map((a) => ({ id: `reading.code.${a.name}`, title: a.title, kind: 'code' as const, module: 'reading', subModule: 'code_reader', description: a.description })),
   {
     id: 'reading.clarify',
-    title: 'Clarify',
+    title: 'Clarify (General Reading Parent Router)',
     kind: 'llm',
     module: 'reading',
     subModule: 'clarify',
-    description: 'Non-blocking single-turn Clarify triage and optional phrasing on Gemini Flash-Lite or Bedrock Gemma (clarify/planner.ts)',
+    description: 'Parent General Reading silent-first Vedic router, question typer, multi-agent flow switcher, and optional reflective concierge (clarify/planner.ts)',
     provider: 'gemini',
     currentModel: () => {
       const cfg = clarifyModelConfig();
+      return cfg.provider === 'gemini' ? cfg.model : `bedrock:${cfg.model}`;
+    },
+  },
+  {
+    id: 'reading.clarify.card',
+    title: 'Card Clarify (Dashboard Child)',
+    kind: 'code',
+    module: 'reading',
+    subModule: 'card_clarify',
+    description: 'Child Card Clarify agent for Self/Love/Work board cards inheriting Parent urgency, skipAll, and child_age gates (cardChat/clarify.ts)',
+  },
+  {
+    id: 'reading.chart_lookup',
+    title: 'Technical Chart Lookup Responder',
+    kind: 'llm',
+    module: 'reading',
+    subModule: 'chart_lookup',
+    description: 'Ultra-cheap technical Vedic chart lookup formatter over stored Radha digest/dossier slices; bypasses frontier Oracle & Personalizer (chartLookup/runLookup.ts)',
+    provider: 'gemini',
+    currentModel: () => {
+      const cfg = chartLookupModelConfig();
+      return cfg.provider === 'gemini' ? cfg.model : `bedrock:${cfg.model}`;
+    },
+  },
+  {
+    id: 'reading.utility_responder',
+    title: 'Utility & Panchang Quick Responder',
+    kind: 'llm',
+    module: 'reading',
+    subModule: 'utility_responder',
+    description: 'Ultra-cheap date, Panchang, and Vedic glossary responder bypassing Oracle & Personalizer (chartLookup/runLookup.ts)',
+    provider: 'gemini',
+    currentModel: () => {
+      const cfg = chartLookupModelConfig();
       return cfg.provider === 'gemini' ? cfg.model : `bedrock:${cfg.model}`;
     },
   },

@@ -6,7 +6,11 @@
  * from that load with a short budget, so a slow database never delays the first question.
  */
 import type { PrismaClient } from '@prisma/client';
-import { getClarifyReviewRateLimit, isReadingPersonGateEnabled } from '../../config/env.js';
+import {
+  getClarifyReviewRateLimit,
+  isClarifyUrgencyBypassEnabled,
+  isReadingPersonGateEnabled,
+} from '../../config/env.js';
 import { classifyRules, classifierThreshold, type ClassifierResult, type Slots } from '../buckets/classifier.js';
 import { BUCKETS, isBucketId, type BucketId } from '../buckets/taxonomy.js';
 import { startPrefetch } from '../data/store.js';
@@ -37,8 +41,26 @@ import {
   planAiClarifyTurn,
   resolveFreeText,
   reviewQuestionWithModel,
+  type ClarifyPurposeQuestion,
   type ClarifySuggestionChip,
+  type DecomposedSubQuestion,
 } from './planner.js';
+import {
+  detectUtilityQuery,
+  inferQuestionRoutingBaseline,
+  isClarifyFlowRoute,
+  isLookupSlice,
+  isQuestionType,
+  isRoutableTechnique,
+  type ClarifyFlowRoute,
+  type ClarifyOutcome,
+  type LookupSlice,
+  type QuestionSource,
+  type QuestionType,
+  type RoutableChatTechnique,
+} from './questionTypes.js';
+import type { ClarifyClientContextV2, ClarifyUrgency } from './types.js';
+import { detectUrgency, isSkipAllReply } from './urgency.js';
 import { clarifyModelConfig } from '../llm/bedrock.js';
 import type { ClarifyStore } from './store.js';
 import { guidanceFor } from '../coach/content.js';
@@ -284,7 +306,7 @@ export async function beginClarify(
   return { runId, state, event, usage, ms: Date.now() - t0 };
 }
 
-/** The user tapped a chip or typed an answer. */
+/** The user tapped a chip, typed an answer, or clicked Skip All on Q1 (skips entire remaining set). */
 export async function answerClarify(
   prisma: PrismaClient,
   store: ClarifyStore,
@@ -292,13 +314,31 @@ export async function answerClarify(
   runId: string,
   value: string,
   viaChip: boolean,
-  opts: { tz?: string | null } & ClarifyLocationOptions = {},
+  opts: { tz?: string | null; skipAll?: boolean } & ClarifyLocationOptions = {},
 ): Promise<ClarifyStepResult | { error: 'not_found' | 'not_asking' | 'abandoned' }> {
   const t0 = Date.now();
   const s = await store.get(userId, runId);
   if (!s) return { error: 'not_found' };
   if (s.status === 'ABANDONED') return { error: 'abandoned' };
   if (s.status !== 'ASKING' || !s.pending) return { error: 'not_asking' };
+
+  // One-click or typed "skip all" on Q1 immediately skips ALL remaining questions (never prompts Q2/Q3),
+  // except on the non-dismissible child_age safety gate.
+  if (s.pending.criterion !== 'child_age' && (opts.skipAll === true || (!viaChip && isSkipAllReply(value)))) {
+    const open = openCriteria(s, s.bucket === 'unknown' ? 0.2 : 0.9, classifierThreshold());
+    const defaulted = open.length ? applyDefaults(s, open) : s;
+    const skipped: ClarifyState = {
+      ...defaulted,
+      status: 'READY',
+      pending: null,
+      dismissed: true,
+      skipAll: true,
+      clarifyOutcome: 'suggested_skipped_all',
+      updatedAt: Date.now(),
+    };
+    await store.save(userId, runId, skipped);
+    return { runId, state: skipped, event: null, usage: [], ms: Date.now() - t0 };
+  }
   // typed answers pass the same gate as questions; a declined answer ends the conversation and is not stored
   if (!viaChip) {
     const declined = await declinedFor(prisma, userId, value);
@@ -374,21 +414,22 @@ export async function confirmAndBuildIntent(
   store: ClarifyStore,
   userId: string,
   runId: string,
-  edits: { horizon?: string; bucket?: string; skip?: boolean } = {},
+  edits: { horizon?: string; bucket?: string; skip?: boolean; skipAll?: boolean } = {},
 ): Promise<{ state: ClarifyState; intent: Intent | null; event: ClarifyEvent | null } | { error: 'not_found' | 'abandoned' | 'not_ready' }> {
   const s = await store.get(userId, runId);
   if (!s) return { error: 'not_found' };
   if (s.status === 'ABANDONED') return { error: 'abandoned' };
-  // Allow 1-click "Skip & ask as is" from ASKING in legacy CardChat (except non-dismissible child_age gate)
+  const skipRequested = edits.skip === true || edits.skipAll === true;
+  // Allow 1-click "Skip all & ask as is" from ASKING in legacy/CardChat (except non-dismissible child_age gate)
   let base = s;
-  if (edits.skip === true && s.status === 'ASKING') {
+  if (skipRequested && s.status === 'ASKING') {
     if (s.pending?.criterion === 'child_age') return { error: 'not_ready' };
     const open = openCriteria(s, s.bucket === 'unknown' ? 0.2 : 0.9, classifierThreshold());
-    base = { ...propose(applyDefaults(s, open), Date.now()), dismissed: true };
+    base = { ...propose(applyDefaults(s, open), Date.now()), dismissed: true, skipAll: true, clarifyOutcome: 'suggested_skipped_all' };
   }
   if (base.status !== 'PROPOSED' && base.status !== 'READY' && base.status !== 'CONFIRMED') return { error: 'not_ready' };
   let next = base.status === 'CONFIRMED' ? base : confirmClarify(base, { horizon: edits.horizon, bucket: edits.bucket });
-  if (edits.skip === true) next = { ...next, dismissed: true };
+  if (skipRequested) next = { ...next, dismissed: true, skipAll: true, clarifyOutcome: 'suggested_skipped_all' };
   // prashna eligibility: the rules decided at confirmation; an unsure rule may ask the optional model once
   if (next.status === 'CONFIRMED' && base.status !== 'CONFIRMED' && next.prashna?.rule === 'unsure') {
     // no database here: with the gate on nothing personal is sent (an empty person), never today's facts and places
@@ -447,14 +488,26 @@ export async function intentFromState(s: ClarifyState, runId?: string): Promise<
     clarifyText: s.exactQuery ?? clarifyTextFor(subjects.map((x) => x.id), horizon, s.asOf),
     // doc 28 §5: the prashna is cast for the moment the person confirmed the question
     ...(s.status === 'CONFIRMED' && s.prashna ? { prashna: { eligible: s.prashna.eligible, askedAt: new Date(s.confirmedAt ?? s.updatedAt).toISOString(), source: s.prashna.source } } : {}),
+    ...(s.flowRoute ? { flowRoute: s.flowRoute } : {}),
+    ...(s.questionType ? { analyticsQuestionType: s.questionType } : {}),
+    ...(s.questionSubtype ? { questionSubtype: s.questionSubtype } : {}),
+    ...(s.selectedTechniques?.length ? { selectedTechniques: s.selectedTechniques } : {}),
+    ...(s.lookupSlices?.length ? { lookupSlices: s.lookupSlices } : {}),
+    ...(s.clarifyOutcome ? { clarifyOutcome: s.clarifyOutcome } : {}),
+    questionSource: s.questionSource ?? (s.cardChat ? 'card_chat' : 'general_chat'),
     classification: base.classification
       ? { ...base.classification, bucket: s.bucket, subBucket: s.subBucket, slots: s.slots, missing: [], source: 'rules' }
       : undefined,
     clarified: {
       ...(runId ? { runId } : {}),
       originalQuestion: s.question,
+      ...(s.synthesizedIntent ? { synthesizedIntent: s.synthesizedIntent } : {}),
       userClarificationNote: s.userClarificationNote ?? null,
       dismissed: s.dismissed === true,
+      skipAll: s.skipAll === true,
+      ...(s.urgency ? { urgency: s.urgency } : {}),
+      ...(s.decomposedQuestions?.length ? { decomposedQuestions: s.decomposedQuestions } : {}),
+      ...(s.answeredQuestions?.length ? { answeredQuestions: s.answeredQuestions } : {}),
       turns: s.turns.map((t) => ({ criterion: t.ask.criterion, question: t.ask.question, answer: t.answer?.value ?? '' })),
       assumed: Object.fromEntries(Object.entries(s.assumed).filter((e): e is [string, string] => typeof e[1] === 'string')),
       exactQuery: s.exactQuery,
@@ -493,6 +546,15 @@ export type ClarifyReviewOutcome =
       action: 'proceed';
       runId: string;
       reason: string;
+      urgency: ClarifyUrgency;
+      ackLine?: string;
+      synthesizedIntent: string;
+      questionType: QuestionType;
+      questionSubtype: string;
+      flowRoute: ClarifyFlowRoute;
+      selectedTechniques: RoutableChatTechnique[];
+      lookupSlices: LookupSlice[];
+      decomposedQuestions: DecomposedSubQuestion[];
       detected: { bucket: BucketId; timeDirection: 'past' | 'present' | 'future' | 'life' | 'unspecified'; isTechnicalAstrology: boolean };
       usage: Usage[];
       ms: number;
@@ -501,6 +563,18 @@ export type ClarifyReviewOutcome =
       action: 'suggest';
       runId: string;
       reason: string;
+      urgency: 'normal';
+      synthesizedIntent: string;
+      questionType: QuestionType;
+      questionSubtype: string;
+      flowRoute: ClarifyFlowRoute;
+      selectedTechniques: RoutableChatTechnique[];
+      lookupSlices: LookupSlice[];
+      reflection: string;
+      confirmPrompt: string;
+      decomposedQuestions: DecomposedSubQuestion[];
+      questions: ClarifyPurposeQuestion[];
+      /** Backward-compatible single suggestion & flat chips */
       suggestion: string;
       chips: ClarifySuggestionChip[];
       detected: { bucket: BucketId; timeDirection: 'past' | 'present' | 'future' | 'life' | 'unspecified'; isTechnicalAstrology: boolean };
@@ -513,6 +587,8 @@ export type ClarifyReviewOutcome =
       criterion: 'child_age';
       question: string;
       chips: Ask['chips'];
+      questionType: QuestionType;
+      flowRoute: ClarifyFlowRoute;
       usage: Usage[];
       ms: number;
     }
@@ -520,12 +596,23 @@ export type ClarifyReviewOutcome =
       action: 'declined';
       runId: '';
       declined: DeclinedTopic;
+      questionType: QuestionType;
+      flowRoute: 'policy_decline_lane';
       usage: Usage[];
       ms: number;
     };
 
-function timeDirectionOf(h: ClarifyState['slots']['horizon'] | undefined, asOf: string): 'past' | 'present' | 'future' | 'life' | 'unspecified' {
-  if (!h) return 'unspecified';
+function timeDirectionOf(
+  h: ClarifyState['slots']['horizon'] | undefined,
+  asOf: string,
+  question?: string,
+): 'past' | 'present' | 'future' | 'life' | 'unspecified' {
+  if (!h) {
+    if (question && /\b(was|were|did|had|happened|earlier|ago|years?\s+back|months?\s+back|past|rough\s+patch)\b/i.test(question)) {
+      return 'past';
+    }
+    return 'unspecified';
+  }
   if (h.value === 'life') return 'life';
   if (h.value === 'now') return 'present';
   if (typeof h.value === 'string') return 'future';
@@ -537,50 +624,138 @@ function timeDirectionOf(h: ClarifyState['slots']['horizon'] | undefined, asOf: 
 function ruleBannerSuggestion(
   s: ClarifyState,
   cls: ReturnType<typeof classifyRules>,
-): { suggestion: string; chips: ClarifySuggestionChip[]; reason: string } | null {
+  timeDir: 'past' | 'present' | 'future' | 'life' | 'unspecified',
+): {
+  reflection: string;
+  confirmPrompt: string;
+  questions: ClarifyPurposeQuestion[];
+  decomposedQuestions: DecomposedSubQuestion[];
+  suggestion: string;
+  chips: ClarifySuggestionChip[];
+  reason: string;
+} | null {
+  const confirmPrompt = 'Confirm to get your answer right away, or pick any optional detail below.';
   if (s.siblingNoun && !s.sibling) {
+    const chips: ClarifySuggestionChip[] = [
+      { label: `Elder ${s.siblingNoun}`, append: `about my elder ${s.siblingNoun}`, slot: 'sibling', value: `elder_${s.siblingNoun}` },
+      { label: `Younger ${s.siblingNoun}`, append: `about my younger ${s.siblingNoun}`, slot: 'sibling', value: `younger_${s.siblingNoun}` },
+      { label: `All ${s.siblingNoun}s`, append: `about all my ${s.siblingNoun}s`, slot: 'sibling', value: 'all' },
+    ];
+    const reflection = `Sounds like you're checking on how things look for your ${s.siblingNoun}.`;
     return {
       reason: 'ambiguous_sibling',
-      suggestion: `Which ${s.siblingNoun} is this about? Elder siblings are read differently from younger ones.`,
-      chips: [
-        { label: `Elder ${s.siblingNoun}`, append: `about my elder ${s.siblingNoun}`, slot: 'sibling', value: `elder_${s.siblingNoun}` },
-        { label: `Younger ${s.siblingNoun}`, append: `about my younger ${s.siblingNoun}`, slot: 'sibling', value: `younger_${s.siblingNoun}` },
-        { label: `All ${s.siblingNoun}s`, append: `about all my ${s.siblingNoun}s`, slot: 'sibling', value: 'all' },
+      reflection,
+      confirmPrompt,
+      decomposedQuestions: [],
+      questions: [
+        {
+          id: 'c1',
+          slot: 'sibling',
+          question: `Is this about an elder ${s.siblingNoun} or a younger ${s.siblingNoun}?`,
+          purpose: 'Elder and younger siblings are read from different houses in Vedic astrology.',
+          chips,
+        },
       ],
+      suggestion: reflection,
+      chips,
     };
   }
   if (s.bucket === 'unknown') {
-    return {
-      reason: 'unknown_area',
-      suggestion: 'Adding a life area or timeframe (past or upcoming) will make this reading much sharper.',
-      chips: [
-        { label: 'Career & work', append: 'focused on my career', slot: 'bucket', value: 'career_job' },
-        { label: 'Love & marriage', append: 'focused on relationships', slot: 'bucket', value: 'love_relationships' },
-        { label: 'Money & wealth', append: 'focused on money and finances', slot: 'bucket', value: 'money_wealth' },
-        { label: 'Next 6 months', append: 'over the next 6 months', slot: 'horizon', value: '6m' },
-      ],
-    };
-  }
-  if (s.alsoBuckets.length >= 2) {
-    const picks = [s.bucket, ...s.alsoBuckets].slice(0, 3);
-    return {
-      reason: 'multi_area',
-      suggestion: 'You asked about several areas at once — pick one to focus on first, or ignore to read them together.',
-      chips: picks.map((b) => ({
-        label: BUCKETS[b].displayName,
-        append: `focusing on ${BUCKETS[b].displayName.toLowerCase()} first`,
-        slot: 'bucket' as const,
-        value: b,
-      })),
-    };
-  }
-  if (cls.missing.includes('horizon')) {
-    const chips: ClarifySuggestionChip[] = [
+    const areaChips: ClarifySuggestionChip[] = [
+      { label: 'Career & work', append: 'focused on my career', slot: 'bucket', value: 'career_job' },
+      { label: 'Love & marriage', append: 'focused on relationships', slot: 'bucket', value: 'love_relationships' },
+      { label: 'Money & wealth', append: 'focused on money and finances', slot: 'bucket', value: 'money_wealth' },
+      { label: 'Overall outlook', append: 'for an overall outlook', slot: 'bucket', value: 'time_window_outlook' },
+    ];
+    const horizonChips: ClarifySuggestionChip[] = [
       { label: 'Past 2 years', append: 'looking back over the past 2 years', slot: 'horizon', value: 'past_2y' },
       { label: 'Next 6 months', append: 'over the next 6 months', slot: 'horizon', value: '6m' },
       { label: 'Next 12 months', append: 'over the next 12 months', slot: 'horizon', value: '1y' },
     ];
-    if (s.card?.md && s.card.ad && s.card.adEnd) {
+    const reflection =
+      timeDir === 'past'
+        ? 'Sounds like you want to understand what drove a difficult chapter in your past.'
+        : 'Sounds like you would like a clear picture of what is unfolding for you.';
+    return {
+      reason: 'unknown_area',
+      reflection,
+      confirmPrompt,
+      decomposedQuestions: [],
+      questions: [
+        {
+          id: 'c1',
+          slot: 'bucket',
+          question: 'Which area of life is top of mind right now?',
+          purpose: 'Focuses the reading on the exact houses and divisional chart.',
+          chips: areaChips,
+        },
+        {
+          id: 'c2',
+          slot: 'horizon',
+          question: timeDir === 'past' ? 'Roughly which years or past period felt hardest?' : 'How far ahead (or back) should we look?',
+          purpose: 'Aligns your active Dasha period and transit windows.',
+          chips:
+            timeDir === 'past'
+              ? [
+                  { label: 'Past 1–2 years', append: 'over the past 2 years', slot: 'horizon', value: 'past_2y' },
+                  { label: '3–5 years ago', append: '3 to 5 years ago', slot: 'horizon', value: 'past_5y' },
+                ]
+              : horizonChips,
+        },
+      ],
+      suggestion: reflection,
+      chips: areaChips,
+    };
+  }
+  if (s.alsoBuckets.length >= 1 && (s.alsoBuckets.length >= 2 || /\b(and|also|plus|as\s+well\s+as)\b/i.test(s.question))) {
+    const picks = [s.bucket, ...s.alsoBuckets.filter((b) => b !== 'time_window_outlook')].slice(0, 3);
+    const chips = picks.map((b) => ({
+      label: BUCKETS[b].displayName,
+      append: `focusing on ${BUCKETS[b].displayName.toLowerCase()} first`,
+      slot: 'bucket' as const,
+      value: b,
+    }));
+    const decomposedQuestions: DecomposedSubQuestion[] = picks.map((b, i) => ({
+      id: `q${i + 1}`,
+      text: `${BUCKETS[b].displayName} aspect of your question`,
+      bucket: b,
+      questionType: 'life_present_situation',
+      flowRoute: 'life_reading_targeted',
+      timeDirection: timeDir,
+    }));
+    const reflection = `Sounds like you're asking about ${picks.length} separate areas: ${picks.map((b) => BUCKETS[b].displayName.toLowerCase()).join(', ')}.`;
+    return {
+      reason: 'multi_area',
+      reflection,
+      confirmPrompt,
+      decomposedQuestions,
+      questions: [
+        {
+          id: 'c1',
+          slot: 'bucket',
+          question: 'Would you like to prioritize one area first, or answer all of them together?',
+          purpose: 'Helps keep each part of your reading focused and detailed.',
+          chips,
+        },
+      ],
+      suggestion: reflection,
+      chips,
+    };
+  }
+  if (cls.missing.includes('horizon')) {
+    const pastOnly = timeDir === 'past' || /\b(was|were|did|happened|earlier|ago|back|past|rough patch)\b/i.test(s.question);
+    const chips: ClarifySuggestionChip[] = pastOnly
+      ? [
+          { label: 'Past 1–2 years', append: 'looking back over the past 2 years', slot: 'horizon', value: 'past_2y' },
+          { label: '3–5 years ago', append: 'looking back 3 to 5 years ago', slot: 'horizon', value: 'past_5y' },
+          { label: 'Earlier chapter', append: 'looking at an earlier past chapter', slot: 'horizon', value: 'past_10y' },
+        ]
+      : [
+          { label: 'Past 2 years', append: 'looking back over the past 2 years', slot: 'horizon', value: 'past_2y' },
+          { label: 'Next 6 months', append: 'over the next 6 months', slot: 'horizon', value: '6m' },
+          { label: 'Next 12 months', append: 'over the next 12 months', slot: 'horizon', value: '1y' },
+        ];
+    if (!pastOnly && s.card?.md && s.card.ad && s.card.adEnd) {
       chips.unshift({
         label: `Until ${humanDate(s.card.adEnd)}`,
         append: `until ${humanDate(s.card.adEnd)}`,
@@ -588,10 +763,27 @@ function ruleBannerSuggestion(
         value: `range:${s.asOf}:${s.card.adEnd}`,
       });
     }
-    const dashaLead = s.card?.md && s.card.ad && s.card.adEnd ? `Your current chapter runs until ${humanDate(s.card.adEnd)}. ` : '';
+    const areaName = BUCKETS[s.bucket].displayName.toLowerCase();
+    const reflection = pastOnly
+      ? `Sounds like you want to understand what was behind that past stretch in your ${areaName}.`
+      : `Sounds like you want an honest check-in on your ${areaName}.`;
     return {
       reason: 'missing_horizon',
-      suggestion: `${dashaLead}Adding a timeframe (past or upcoming) will give you a sharper reading.`,
+      reflection,
+      confirmPrompt,
+      decomposedQuestions: [],
+      questions: [
+        {
+          id: 'c1',
+          slot: 'horizon',
+          question: pastOnly ? 'Which past years or timeframe should we examine?' : 'Which timeframe would be most helpful to look at?',
+          purpose: pastOnly
+            ? 'Lets us inspect the exact past Dasha and annual chart for those years.'
+            : 'Aligns your running Dasha period and upcoming transit windows.',
+          chips: chips.slice(0, 4),
+        },
+      ],
+      suggestion: reflection,
       chips: chips.slice(0, 4),
     };
   }
@@ -599,36 +791,58 @@ function ruleBannerSuggestion(
 }
 
 /**
- * Single-turn, non-blocking review for `POST /api/chat/clarify-review` (docs/reading-engine/98).
- * - Declined topics & child_age safety gates always run first.
- * - Direct technical astrology queries (`chart_technical`), glossary queries (`explain_term`), and
- *   already-scoped past/present/future queries fast-pass to `proceed` in < 5ms ($0.00).
- * - Broad/ambiguous queries run one bounded AI triage call (failing open to `proceed` on timeout/error/rate-limit)
- *   and return ONE dismissible suggestion + 2-4 optional chips. Zero speculative paid LLM prewarm.
+ * Parent General Reading silent-first router & optional reflective triage (`POST /api/chat/clarify-review`, Clarify v2).
+ * - Default behavior = SILENT `proceed` (0 questions) with exact `questionType`, `flowRoute`, and `selectedTechniques`.
+ * - Declined topics & child_age safety gates always run first ($0).
+ * - Utility date/panchang (`utility_panchang_lane`), glossary (`utility_panchang_lane`), technical Vedic chart lookups
+ *   (`technical_chart_lane`), impatient/urgent prompts (`urgency_bypass`), synastry (`synastry_lane`), and clear
+ *   past/present/future questions ALL fast-pass to `proceed` in < 5ms ($0.00).
+ * - Only broad/ambiguous or compound prompts run one bounded AI call (failing open to `proceed` on timeout/error/rate-limit).
  */
 export async function reviewClarify(
   prisma: PrismaClient,
   store: ClarifyStore,
   userId: string,
   question: string,
-  opts: { asOf?: string; mode?: ClarifyMode } & ClarifyLocationOptions = {},
+  opts: { asOf?: string; mode?: ClarifyMode; source?: QuestionSource } & ClarifyLocationOptions = {},
 ): Promise<ClarifyReviewOutcome> {
   const t0 = Date.now();
   const q = question.trim();
   const asOf = opts.asOf ?? new Date().toISOString().slice(0, 10);
   const mode = opts.mode ?? clarifyMode();
+  const source: QuestionSource = opts.source ?? 'general_chat';
 
   // 0. Declined topics & minors safety gate (non-dismissible)
   const declined = await declinedFor(prisma, userId, q);
   if (declined && declined.id !== 'child_age_unconfirmed') {
-    return { action: 'declined', runId: '', declined, usage: [], ms: Date.now() - t0 };
+    return {
+      action: 'declined',
+      runId: '',
+      declined,
+      questionType: 'general_or_off_topic',
+      flowRoute: 'policy_decline_lane',
+      usage: [],
+      ms: Date.now() - t0,
+    };
   }
   const cls = classifyRules(q, asOf);
   const threshold = classifierThreshold();
+  const timeDir = timeDirectionOf(cls.slots.horizon, asOf, q);
+  const baseline = inferQuestionRoutingBaseline(q, cls, timeDir);
 
   if (declined?.id === 'child_age_unconfirmed') {
     const state = startClarify(q, asOf, cls, { mode: 'when_missing', threshold, needsChildAge: true });
-    const saved: ClarifyState = { ...state, reviewAction: 'safety_gate' };
+    const saved: ClarifyState = {
+      ...state,
+      reviewAction: 'safety_gate',
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      clarifyOutcome: 'safety_gate',
+      questionSource: source,
+    };
     const runId = await store.create(userId, saved);
     const ask = saved.pending ?? childAgeAsk(saved);
     return {
@@ -637,6 +851,8 @@ export async function reviewClarify(
       criterion: 'child_age',
       question: ask.question,
       chips: ask.chips,
+      questionType: baseline.questionType,
+      flowRoute: baseline.flowRoute,
       usage: [],
       ms: Date.now() - t0,
     };
@@ -644,39 +860,113 @@ export async function reviewClarify(
 
   const detectedBase = {
     bucket: cls.bucket,
-    timeDirection: timeDirectionOf(cls.slots.horizon, asOf),
-    isTechnicalAstrology: cls.bucket === 'chart_technical' || cls.bucket === 'explain_term',
+    timeDirection: timeDir,
+    isTechnicalAstrology: cls.bucket === 'chart_technical' || baseline.flowRoute === 'technical_chart_lane',
   };
 
-  // 1. Deterministic fast-pass ($0.00, <5ms)
-  // Retrospective past questions ("Why was 2022 so difficult for my career?") already name a life area and past
-  // timeframe; missing a future-action `sub_bucket` (e.g. job_change vs promotion) should never trigger a clarify prompt.
-  const sib = siblingMention(q);
-  const ambiguousSibling = Boolean(sib?.ambiguous);
-  const onlyFutureSubBucketMissing =
-    detectedBase.timeDirection === 'past' && cls.missing.length > 0 && cls.missing.every((m) => m === 'sub_bucket');
-  const fastPassReason =
-    mode === 'never'
-      ? 'clarify_mode_never'
-      : cls.unanswerable && cls.unanswerable !== 'no_subject'
-        ? 'policy_template'
-        : cls.bucket === 'chart_technical' || cls.bucket === 'explain_term'
-          ? 'clear_technical_query'
-          : cls.confidence >= threshold && (cls.missing.length === 0 || onlyFutureSubBucketMissing) && cls.alsoBuckets.length < 2 && !ambiguousSibling
-            ? 'clear_scoped'
-            : null;
-
-  if (fastPassReason) {
-    // Kick off zero-LLM dossier prefetch while proceeding immediately
+  // 1a. Deterministic Urgency / Impatient / High-Demand Customer Bypass (<1ms, $0.00)
+  const urgencyCheck = isClarifyUrgencyBypassEnabled() ? detectUrgency(q) : { urgent: false, reason: null, ackLine: null };
+  if (urgencyCheck.urgent) {
     void startPrefetch(prisma, userId, { asOf }).catch(() => null);
     const state: ClarifyState = {
       ...startClarify(q, asOf, cls, { mode: 'never', threshold }),
       status: 'READY',
       reviewAction: 'proceed',
       driver: 'rules',
+      urgency: 'high',
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      synthesizedIntent: q.slice(0, 200),
+      clarifyOutcome: 'urgency_bypass',
+      questionSource: source,
     };
     const runId = await store.create(userId, state);
-    return { action: 'proceed', runId, reason: fastPassReason, detected: detectedBase, usage: [], ms: Date.now() - t0 };
+    return {
+      action: 'proceed',
+      runId,
+      reason: `user_urgency_bypass:${urgencyCheck.reason}`,
+      urgency: 'high',
+      ...(urgencyCheck.ackLine ? { ackLine: urgencyCheck.ackLine } : {}),
+      synthesizedIntent: q.slice(0, 200),
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      decomposedQuestions: [],
+      detected: detectedBase,
+      usage: [],
+      ms: Date.now() - t0,
+    };
+  }
+
+  // 1b. Deterministic Silent-First Fast-Pass ($0.00, <5ms)
+  const utilMatch = detectUtilityQuery(q);
+  const sib = siblingMention(q);
+  const ambiguousSibling = Boolean(sib?.ambiguous);
+  const qMarkCount = (q.match(/\?/g) ?? []).length;
+  const distinctAlso = cls.alsoBuckets.filter((b) => b !== 'time_window_outlook');
+  const looksCompound = distinctAlso.length >= 2 || (distinctAlso.length >= 1 && (qMarkCount >= 2 || /\b(and|also|plus|as\s+well\s+as)\b/i.test(q)));
+  const onlyFutureSubBucketMissing =
+    timeDir === 'past' && cls.missing.length > 0 && cls.missing.every((m) => m === 'sub_bucket');
+
+  const fastPassReason =
+    mode === 'never'
+      ? 'clarify_mode_never'
+      : utilMatch
+        ? 'utility_date_panchang'
+        : cls.unanswerable && cls.unanswerable !== 'no_subject'
+          ? 'policy_template'
+          : cls.bucket === 'chart_technical' || cls.bucket === 'explain_term'
+            ? 'clear_technical_query'
+            : cls.bucket === 'compatibility'
+              ? 'clear_synastry'
+              : cls.confidence >= threshold &&
+                  (cls.missing.length === 0 || onlyFutureSubBucketMissing) &&
+                  !looksCompound &&
+                  !ambiguousSibling
+                ? 'clear_scoped'
+                : null;
+
+  if (fastPassReason) {
+    if (baseline.flowRoute !== 'utility_panchang_lane') {
+      void startPrefetch(prisma, userId, { asOf }).catch(() => null);
+    }
+    const state: ClarifyState = {
+      ...startClarify(q, asOf, cls, { mode: 'never', threshold }),
+      status: 'READY',
+      reviewAction: 'proceed',
+      driver: 'rules',
+      urgency: 'normal',
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      synthesizedIntent: q.slice(0, 200),
+      clarifyOutcome: 'silent_routed',
+      questionSource: source,
+    };
+    const runId = await store.create(userId, state);
+    return {
+      action: 'proceed',
+      runId,
+      reason: fastPassReason,
+      urgency: 'normal',
+      synthesizedIntent: q.slice(0, 200),
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      decomposedQuestions: [],
+      detected: detectedBase,
+      usage: [],
+      ms: Date.now() - t0,
+    };
   }
 
   // 2. Per-user sliding-window rate limit on unbilled AI review (fails open to proceed)
@@ -686,9 +976,33 @@ export async function reviewClarify(
       status: 'READY',
       reviewAction: 'proceed',
       driver: 'rules',
+      urgency: 'normal',
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      synthesizedIntent: q.slice(0, 200),
+      clarifyOutcome: 'fail_open',
+      questionSource: source,
     };
     const runId = await store.create(userId, state);
-    return { action: 'proceed', runId, reason: 'rate_limited_fail_open', detected: detectedBase, usage: [], ms: Date.now() - t0 };
+    return {
+      action: 'proceed',
+      runId,
+      reason: 'rate_limited_fail_open',
+      urgency: 'normal',
+      synthesizedIntent: q.slice(0, 200),
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      decomposedQuestions: [],
+      detected: detectedBase,
+      usage: [],
+      ms: Date.now() - t0,
+    };
   }
 
   // 3. Track B zero-LLM prefetch (dossier headline card + person_facts + stored location)
@@ -722,41 +1036,79 @@ export async function reviewClarify(
     async () => {
       const cfg = clarifyModelConfig();
       const owner = { userId, ...(cardRes.kundliId ? { kundliId: cardRes.kundliId } : {}) };
-      const ai = cfg.provider !== 'off' ? await reviewQuestionWithModel(baseState, cls, prisma, owner) : { review: null, usage: null, driver: 'rules' as const };
+      const ai =
+        cfg.provider !== 'off'
+          ? await reviewQuestionWithModel(baseState, cls, prisma, owner)
+          : { review: null, usage: null, driver: 'rules' as const };
       if (ai.usage) usage.push(ai.usage);
 
       let action: 'proceed' | 'suggest' = 'proceed';
       let reason = 'default_proceed';
+      let urgency: ClarifyUrgency = 'normal';
+      let ackLine = '';
+      let synthesizedIntent = q.slice(0, 200);
+      let questionType: QuestionType = baseline.questionType;
+      let questionSubtype = baseline.questionSubtype;
+      let flowRoute: ClarifyFlowRoute = baseline.flowRoute;
+      let selectedTechniques: RoutableChatTechnique[] = baseline.selectedTechniques;
+      let lookupSlices: LookupSlice[] = baseline.lookupSlices;
+      let reflection = '';
+      let confirmPrompt = '';
+      let decomposedQuestions: DecomposedSubQuestion[] = [];
+      let questions: ClarifyPurposeQuestion[] = [];
       let suggestion = '';
       let chips: ClarifySuggestionChip[] = [];
       let detected = detectedBase;
       let driver: ClarifyState['driver'] = 'rules';
+      let clarifyOutcome: ClarifyOutcome = 'silent_routed';
 
       if (ai.review) {
         driver = 'ai';
         action = ai.review.action;
         reason = ai.review.reason;
+        urgency = ai.review.urgency;
+        ackLine = ai.review.ackLine;
+        synthesizedIntent = ai.review.synthesizedIntent;
+        questionType = ai.review.questionType;
+        questionSubtype = ai.review.questionSubtype;
+        flowRoute = ai.review.flowRoute;
+        selectedTechniques = ai.review.selectedTechniques;
+        lookupSlices = ai.review.lookupSlices;
+        reflection = ai.review.reflection;
+        confirmPrompt = ai.review.confirmPrompt;
+        decomposedQuestions = ai.review.decomposedQuestions;
+        questions = ai.review.questions;
         suggestion = ai.review.suggestion;
         chips = ai.review.chips;
         detected = ai.review.detected;
+        clarifyOutcome = urgency === 'high' ? 'urgency_bypass' : action === 'suggest' ? 'suggested_applied' : 'silent_routed';
       } else if (ai.driver === 'fail_open') {
-        // Model timed out or failed: fail open to proceed so user is never blocked by dumb fallback
         driver = 'machine_fallback';
         action = 'proceed';
         reason = 'model_fail_open';
+        clarifyOutcome = 'fail_open';
       } else {
-        // Model explicitly off: only suggest for genuinely broad/unknown/ambiguous queries
-        const ruleTip = ruleBannerSuggestion(baseState, cls);
+        const ruleTip = ruleBannerSuggestion(baseState, cls, timeDir);
         if (ruleTip) {
           action = 'suggest';
           reason = ruleTip.reason;
+          reflection = ruleTip.reflection;
+          confirmPrompt = ruleTip.confirmPrompt;
+          decomposedQuestions = ruleTip.decomposedQuestions;
+          questions = ruleTip.questions;
           suggestion = ruleTip.suggestion;
           chips = ruleTip.chips;
+          clarifyOutcome = 'suggested_applied';
         } else {
           action = 'proceed';
           reason = 'rules_proceed';
+          clarifyOutcome = 'silent_routed';
         }
       }
+
+      const firstSlot = questions[0]?.slot ?? chips[0]?.slot;
+      const pendingCriterion =
+        firstSlot === 'horizon' ? 'horizon' : firstSlot === 'bucket' ? 'bucket' : firstSlot === 'sibling' ? 'sibling' : 'sub_bucket';
 
       const persisted: ClarifyState = {
         ...baseState,
@@ -764,11 +1116,21 @@ export async function reviewClarify(
         status: action === 'suggest' ? 'ASKING' : 'READY',
         reviewAction: action,
         driver,
+        urgency,
+        questionType,
+        questionSubtype,
+        flowRoute,
+        selectedTechniques,
+        lookupSlices,
+        synthesizedIntent,
+        decomposedQuestions,
+        clarifyOutcome,
+        questionSource: source,
         pending:
           action === 'suggest'
             ? {
-                criterion: chips[0]?.slot === 'horizon' ? 'horizon' : chips[0]?.slot === 'bucket' ? 'bucket' : chips[0]?.slot === 'sibling' ? 'sibling' : 'sub_bucket',
-                question: suggestion,
+                criterion: pendingCriterion,
+                question: reflection || suggestion,
                 chips: chips.map((c) => ({ label: c.label, value: c.value })),
                 allowFreeText: true,
               }
@@ -778,8 +1140,8 @@ export async function reviewClarify(
             ? [
                 {
                   ask: {
-                    criterion: chips[0]?.slot === 'horizon' ? 'horizon' : chips[0]?.slot === 'bucket' ? 'bucket' : chips[0]?.slot === 'sibling' ? 'sibling' : 'sub_bucket',
-                    question: suggestion,
+                    criterion: pendingCriterion,
+                    question: reflection || suggestion,
                     chips: chips.map((c) => ({ label: c.label, value: c.value })),
                     allowFreeText: true,
                   },
@@ -791,7 +1153,26 @@ export async function reviewClarify(
       const runId = await store.create(userId, persisted);
       const u = usage[0];
       return {
-        value: { action, runId, reason, suggestion, chips, detected },
+        value: {
+          action,
+          runId,
+          reason,
+          urgency,
+          ackLine,
+          synthesizedIntent,
+          questionType,
+          questionSubtype,
+          flowRoute,
+          selectedTechniques,
+          lookupSlices,
+          reflection,
+          confirmPrompt,
+          decomposedQuestions,
+          questions,
+          suggestion,
+          chips,
+          detected,
+        },
         ...(u?.model ? { model: u.model } : {}),
         ...(u
           ? {
@@ -806,6 +1187,10 @@ export async function reviewClarify(
         output: {
           action,
           reason,
+          qKind: questionType,
+          flowRoute,
+          promptsCount: questions.length,
+          decomposedCount: decomposedQuestions.length,
           chipsCount: chips.length,
           driver,
           bucket: detected.bucket,
@@ -819,6 +1204,17 @@ export async function reviewClarify(
       action: 'suggest',
       runId: result.runId,
       reason: result.reason,
+      urgency: 'normal',
+      synthesizedIntent: result.synthesizedIntent,
+      questionType: result.questionType,
+      questionSubtype: result.questionSubtype,
+      flowRoute: result.flowRoute,
+      selectedTechniques: result.selectedTechniques,
+      lookupSlices: result.lookupSlices,
+      reflection: result.reflection,
+      confirmPrompt: result.confirmPrompt,
+      decomposedQuestions: result.decomposedQuestions,
+      questions: result.questions,
       suggestion: result.suggestion,
       chips: result.chips,
       detected: result.detected,
@@ -830,20 +1226,22 @@ export async function reviewClarify(
     action: 'proceed',
     runId: result.runId,
     reason: result.reason,
+    urgency: result.urgency,
+    ...(result.ackLine ? { ackLine: result.ackLine } : {}),
+    synthesizedIntent: result.synthesizedIntent,
+    questionType: result.questionType,
+    questionSubtype: result.questionSubtype,
+    flowRoute: result.flowRoute,
+    selectedTechniques: result.selectedTechniques,
+    lookupSlices: result.lookupSlices,
+    decomposedQuestions: result.decomposedQuestions,
     detected: result.detected,
     usage,
     ms: Date.now() - t0,
   };
 }
 
-export interface ClarifyClientContext {
-  runId?: string;
-  dismissed?: boolean;
-  originalQuestion?: string;
-  addedContextText?: string;
-  selectedChips?: Array<{ slot: string; label: string; value: string }>;
-  childAge?: 'adult' | 'minor';
-}
+export type ClarifyClientContext = ClarifyClientContextV2;
 
 /**
  * Builds the reading Intent when the user proceeds from the inline Clarify banner (either dismissing it
@@ -875,8 +1273,29 @@ export async function buildIntentWithClarifyContext(
   let state: ClarifyState | null = ctx.runId ? await store.get(userId, ctx.runId) : null;
   if (!state) {
     const cls = classifyRules(addedNote ? `${originalQuestion} ${addedNote}` : originalQuestion, asOf);
-    state = startClarify(originalQuestion, asOf, cls, { mode: 'never', threshold: classifierThreshold() });
+    const timeDir = timeDirectionOf(cls.slots.horizon, asOf);
+    const baseline = inferQuestionRoutingBaseline(originalQuestion, cls, timeDir);
+    state = {
+      ...startClarify(originalQuestion, asOf, cls, { mode: 'never', threshold: classifierThreshold() }),
+      questionType: baseline.questionType,
+      questionSubtype: baseline.questionSubtype,
+      flowRoute: baseline.flowRoute,
+      selectedTechniques: baseline.selectedTechniques,
+      lookupSlices: baseline.lookupSlices,
+      synthesizedIntent: originalQuestion.slice(0, 200),
+      questionSource: 'general_chat',
+    };
   }
+
+  const clarifyOutcome: ClarifyOutcome = ctx.sessionOptOut
+    ? 'session_opt_out'
+    : ctx.dismissed || ctx.skipAll
+      ? 'suggested_skipped_all'
+      : ctx.urgency === 'high' || state.urgency === 'high'
+        ? 'urgency_bypass'
+        : (ctx.selectedChips?.length || ctx.answeredQuestions?.length || addedNote)
+          ? 'suggested_applied'
+          : state.clarifyOutcome ?? 'silent_routed';
 
   const next: ClarifyState = {
     ...state,
@@ -884,7 +1303,19 @@ export async function buildIntentWithClarifyContext(
     slots: { ...state.slots },
     alsoBuckets: [...state.alsoBuckets],
     turns: [...state.turns],
-    dismissed: ctx.dismissed === true,
+    dismissed: ctx.dismissed === true || ctx.skipAll === true,
+    skipAll: ctx.skipAll === true,
+    urgency: ctx.urgency ?? state.urgency ?? 'normal',
+    questionType: isQuestionType(ctx.questionType) ? ctx.questionType : state.questionType,
+    questionSubtype: ctx.questionSubtype ?? state.questionSubtype,
+    flowRoute: isClarifyFlowRoute(ctx.flowRoute) ? ctx.flowRoute : state.flowRoute,
+    selectedTechniques: ctx.selectedTechniques?.filter(isRoutableTechnique) ?? state.selectedTechniques,
+    lookupSlices: ctx.lookupSlices?.filter(isLookupSlice) ?? state.lookupSlices,
+    synthesizedIntent: ctx.synthesizedIntent ?? state.synthesizedIntent ?? null,
+    decomposedQuestions: ctx.decomposedQuestions ?? state.decomposedQuestions,
+    answeredQuestions: ctx.answeredQuestions ?? state.answeredQuestions,
+    clarifyOutcome,
+    questionSource: state.questionSource ?? 'general_chat',
     userClarificationNote: addedNote || null,
     ...(ctx.childAge ? { childAge: ctx.childAge } : {}),
   };

@@ -193,6 +193,6 @@ export function sealedColumn(model: string, field: string): SealedColumn | null 
   return c && !c.pending ? c : null;
 }
 
-/** Plain on purpose, and kept so by tests (docs/privacy/02 §4.1.3): admin audit rows and metric spans. */
-export const PLAIN_BY_CONSTRUCTION = ['AdminAction', 'ReadingAgentSpan', 'PageExecutionLog'] as const;
+/** Plain on purpose, and kept so by tests (docs/privacy/02 §4.1.3): admin audit rows, metric spans, and synthetic Clarify benchmarks. */
+export const PLAIN_BY_CONSTRUCTION = ['AdminAction', 'ReadingAgentSpan', 'PageExecutionLog', 'ClarifyBenchmarkRun', 'ClarifyBenchmarkCase'] as const;
 

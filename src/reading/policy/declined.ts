@@ -278,7 +278,8 @@ function roleAllowed(topic: DeclinedTopic, role: string | null | undefined): boo
 
 /** First matching topic in check order, ignoring roles. */
 export function detectTopic(question: string, topics: DeclinedTopic[] = BUILTIN_TOPICS, skip: string[] = []): DeclinedTopic | null {
-  const norm = normalize(question);
+  // Expand contraction "I'll" -> "i will" before normalize() strips apostrophes, preventing false matches on HEALTH_WORDS ('ill').
+  const norm = normalize(question.replace(/\bi['’`]ll\b/gi, 'i will'));
   const t: Txt = { p: ` ${norm} `, tokens: norm.split(' ').filter(Boolean) };
   for (const topic of topics) if (topic.enabled && !skip.includes(topic.id) && matchesTopic(topic, t)) return topic;
   return null;

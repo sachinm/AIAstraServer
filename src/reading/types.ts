@@ -1,5 +1,14 @@
 import type { FormatId, Horizon, QuestionType, SubjectId } from './packs/frames.js';
 import type { ClassifierResult } from './buckets/classifier.js';
+import type {
+  ClarifyFlowRoute,
+  ClarifyOutcome,
+  LookupSlice,
+  QuestionSource,
+  QuestionType as AnalyticsQuestionType,
+  RoutableChatTechnique,
+} from './clarify/questionTypes.js';
+import type { ClarifyUrgency, DecomposedSubQuestion } from './clarify/types.js';
 
 /** The bucket-first classification attached to every intent (src/reading/buckets). */
 export type IntentClassification = Pick<ClassifierResult, 'bucket' | 'subBucket' | 'alsoBuckets' | 'confidence' | 'slots' | 'missing' | 'template' | 'policy' | 'unanswerable' | 'questionKind' | 'source' | 'ms'>;
@@ -40,6 +49,20 @@ export interface Intent {
    * "will X happen", "now"; never a declined or role-gated topic), and the confirmation moment the prashna is cast for.
    */
   prashna?: { eligible: boolean; askedAt: string; source: 'rules' | 'model' };
+  /** Clarify v2 multi-agent execution lane (`technical_chart_lane`, `utility_panchang_lane`, `life_reading_targeted`, ...). */
+  flowRoute?: ClarifyFlowRoute;
+  /** Clarify v2 canonical 12-value analytics question type (persisted on messages / reading_runs / reading_traces). */
+  analyticsQuestionType?: AnalyticsQuestionType;
+  /** Short snake_case subtype tag for product analytics (e.g., `d1_planets`, `job_switch_decision`, `past_career_why`). */
+  questionSubtype?: string;
+  /** Clarify v2 registered chat techniques explicitly selected for this prompt. */
+  selectedTechniques?: RoutableChatTechnique[];
+  /** Clarify v2 stored-slice hints for `technical_chart_lane` / `utility_panchang_lane`. */
+  lookupSlices?: LookupSlice[];
+  /** Clarify v2 outcome tag (`silent_routed`, `urgency_bypass`, `suggested_applied`, `suggested_skipped_all`, ...). */
+  clarifyOutcome?: ClarifyOutcome;
+  /** Whether this prompt originated in General Reading chat (Parent) or Dashboard Card chat (Child). */
+  questionSource?: QuestionSource;
   /** What the clarifier learned, passed on to the Oracle (docs/reading-engine/39 §4.1), and the clarify run that holds prewarmed findings. */
   clarified?: ClarifiedContext;
 }
@@ -48,10 +71,20 @@ export interface ClarifiedContext {
   runId?: string;
   /** The user's exact initial prompt before any clarification or chip enrichment (always primary). */
   originalQuestion?: string;
+  /** Concise additive intent synthesis produced by Clarify v2 (advisory; never replaces originalQuestion). */
+  synthesizedIntent?: string | null;
   /** Optional free-text detail or clarification note added by the user (secondary; never replaces originalQuestion). */
   userClarificationNote?: string | null;
-  /** True when the user clicked "Ignore & ask now" / skipped clarification. */
+  /** True when the user clicked "Ignore & ask now" / "Skip all & answer now". */
   dismissed?: boolean;
+  /** True when the user skipped the entire set of clarifying questions in one click. */
+  skipAll?: boolean;
+  /** High when user signaled haste/impatience — Oracle leads with bottom-line answer immediately. */
+  urgency?: ClarifyUrgency;
+  /** Distinct sub-questions separated from a compound prompt (Phase 1 listed & sent to Oracle; Phase 3 sequential). */
+  decomposedQuestions?: DecomposedSubQuestion[];
+  /** Answers provided to specific purpose-explicit Clarify v2 questions. */
+  answeredQuestions?: Array<{ id: string; slot: string; question: string; answer: string }>;
   turns: Array<{ criterion: string; question: string; answer: string }>;
   assumed: Record<string, string>;
   exactQuery: string | null;
