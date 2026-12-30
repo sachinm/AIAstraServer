@@ -2181,3 +2181,32 @@ export function getClarifyReviewRateLimit(): { max: number; windowMs: number } {
     windowMs: parseClampedIntEnv('CLARIFY_REVIEW_RATE_LIMIT_WINDOW_MS', 600_000, 10_000, 3_600_000),
   };
 }
+
+/** Max purpose-explicit optional clarifying questions shown in one banner (Clarify v2). Env `CLARIFY_MAX_QUESTIONS` (1–5; default 3). */
+export function getClarifyMaxQuestions(): number {
+  return parseClampedIntEnv('CLARIFY_MAX_QUESTIONS', 3, 1, 5);
+}
+
+/** Max distinct sub-questions decomposed from a compound prompt (Clarify v2). Env `CLARIFY_MAX_SUBQUESTIONS` (1–5; default 3). */
+export function getClarifyMaxSubQuestions(): number {
+  return parseClampedIntEnv('CLARIFY_MAX_SUBQUESTIONS', 3, 1, 5);
+}
+
+/** Whether impatient/hurried prompts bypass Clarify immediately with a calm ack line. Env `CLARIFY_URGENCY_BYPASS_ENABLED` (default true). */
+export function isClarifyUrgencyBypassEnabled(): boolean {
+  return boolEnv('CLARIFY_URGENCY_BYPASS_ENABLED', true);
+}
+
+/** Whether Clarify v2 emits a therapist-style reflective paraphrase when suggesting context. Env `CLARIFY_REFLECTION_ENABLED` (default true). */
+export function isClarifyReflectionEnabled(): boolean {
+  return boolEnv('CLARIFY_REFLECTION_ENABLED', true);
+}
+
+/**
+ * Low-cost model for dedicated `technical_chart_lane` and `utility_panchang_lane` flows (never wakes frontier Oracle/Personalizer).
+ * Env `READING_MODEL_CHART_LOOKUP` (e.g. `gemini:gemini-3.1-flash-lite`, `gemini:gemini-3.5-flash-lite`, `bedrock:google.gemma-3-27b-it`).
+ * Defaults to `gemini:gemini-3.1-flash-lite`.
+ */
+export function getChartLookupModelRaw(): string {
+  return process.env.READING_MODEL_CHART_LOOKUP?.trim() || 'gemini:gemini-3.1-flash-lite';
+}

@@ -111,6 +111,13 @@ function selected(intent: Intent, facts: Record<string, string>, slots: string[]
   const out = selectTechniques({ intent, facts, board: 'chat', slots }, built);
   const person = built.find((t) => t.id === 'general.person');
   if (person && slots.includes('other_person') && !out.includes(person)) out.push(person);
+  // Clarify v2 precision routing: ensure techniques explicitly directed by the Parent General Reading router join selection
+  if (intent.selectedTechniques?.length) {
+    for (const id of intent.selectedTechniques) {
+      const hit = built.find((t) => t.id === id);
+      if (hit && !out.includes(hit)) out.push(hit);
+    }
+  }
   return out;
 }
 

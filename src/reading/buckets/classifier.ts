@@ -147,11 +147,14 @@ const EXPLAIN_HEAD = ['what is', 'whats', 'what are', 'define', 'meaning of', 'e
 const TERMS = [
   'sade sati', 'sadesati', 'dasha', 'dashas', 'dasa', 'nakshatras', 'yogas', 'doshas', 'vargas', 'mahadasha', 'antardasha',
   'pratyantar', 'pratyantardasha', 'chara dasha', 'narayana dasha', 'yogini dasha', 'tithi pravesha', 'varshaphala',
-  'nakshatra', 'varga', 'navamsa', 'navamsha', 'yoga', 'dosha', 'manglik', 'mangal dosha', 'gochara', 'ashtakavarga',
-  'arudha', 'arudha lagna', 'karaka', 'atmakaraka', 'amatyakaraka', 'darakaraka', 'lagna', 'ascendant', 'moon sign',
-  'rasi', 'rashi', 'rahu', 'ketu', 'kaal sarp', 'kalsarp', 'retrograde', 'combust', 'exalted', 'debilitated', 'dasamsa',
-  'dashamsha', 'd10', 'd9', 'd7', 'd2', 'd4', 'hora', 'upapada', 'tithi', 'panchang', 'shadbala', 'bhava', 'yogakaraka',
-  'maraka', 'badhaka', 'house lord', 'lagna lord',
+  'year lord', 'varshesha', 'muntha', 'saham', 'sahams', 'tajaka', 'argala', 'kemadruma', 'gajakesari',
+  'nakshatra', 'pada', 'tara bala', 'pending karma', 'bnn', 'bhrigu nandi nadi', 'varga', 'navamsa', 'navamsha',
+  'yoga', 'dosha', 'manglik', 'mangal dosha', 'gochara', 'ashtakavarga', 'sav', 'bav', 'avastha', 'avasthas',
+  'arudha', 'arudha lagna', 'upapada lagna', 'karaka', 'chara karaka', 'atmakaraka', 'amatyakaraka', 'darakaraka',
+  'lagna', 'ascendant', 'moon sign', 'rasi', 'rashi', 'rahu', 'ketu', 'kaal sarp', 'kalsarp', 'retrograde', 'combust',
+  'exalted', 'debilitated', 'dasamsa', 'dashamsha', 'd1', 'd2', 'd4', 'd7', 'd9', 'd10', 'd12', 'd20', 'd24', 'd30', 'd60',
+  'hora', 'upapada', 'tithi', 'panchang', 'panchanga', 'shadbala', 'bhava', 'yogakaraka', 'maraka', 'badhaka',
+  'house lord', 'lagna lord', 'birth chart', 'natal chart', 'ak', 'amk', 'dk', 'ul', 'al', 'a10', 'a7',
 ];
 
 const NEGATORS = new Set(['not', 'no', 'dont', 'never', 'without', 'except', 'neither', 'nor', 'isnt', 'arent', 'doesnt', 'nothing']);
@@ -339,13 +342,17 @@ export function extractHorizon(t: Text, asOf: string): { value: Horizon; text: s
     const unit = /^months?$/.test(unitTok) ? 'month' : /^years?$/.test(unitTok) ? 'year' : /^weeks?$/.test(unitTok) ? 'week' : null;
     if (!unit) continue;
     const n = num(toks[i - 1]);
-    if (n !== null && toks[i + 1] === 'ago') {
+    // Vague retrospective ("a few years back", "some years ago"): leave exact horizon open so Clarify asks which past years
+    if (toks[i + 1] === 'back' && (toks[i - 1] === 'few' || toks[i - 1] === 'couple' || n === null)) {
+      return null;
+    }
+    if (n !== null && (toks[i + 1] === 'ago' || toks[i + 1] === 'back')) {
       if (unit === 'year') {
         const y = Math.max(1920, y0 - n);
-        return { value: { from: iso(y, 1, 1), to: iso(y, 12, 31) }, text: `${toks[i - 1]} ${unitTok} ago` };
+        return { value: { from: iso(y, 1, 1), to: iso(y, 12, 31) }, text: `${toks[i - 1]} ${unitTok} ${toks[i + 1]}` };
       }
       const from = shiftIso(asOf, unit === 'month' ? { months: -n } : { days: -n * 7 });
-      return { value: { from, to: asOf }, text: `${toks[i - 1]} ${unitTok} ago` };
+      return { value: { from, to: asOf }, text: `${toks[i - 1]} ${unitTok} ${toks[i + 1]}` };
     }
     const lead = toks.slice(Math.max(0, i - 4), i - (n === null ? 0 : 1)).join(' ');
     if (n !== null && /\b(last|past|previous)\b/.test(` ${lead} `)) {
@@ -371,8 +378,9 @@ export function extractHorizon(t: Text, asOf: string): { value: Horizon; text: s
     const unit = /^months?$/.test(unitTok) ? 'month' : /^years?$/.test(unitTok) ? 'year' : /^weeks?$/.test(unitTok) ? 'week' : null;
     if (!unit) continue;
     const n = num(toks[i - 1]);
+    if (toks[i + 1] === 'ago' || toks[i + 1] === 'back') continue;
     const lead = toks.slice(Math.max(0, i - 4), i - (n === null ? 0 : 1)).join(' ');
-    if (n !== null && /\b(next|coming|within|in|upcoming|over|for)\b/.test(` ${lead} `)) return { value: spanHorizon(n, unit, asOf), text: `${lead.split(' ').pop()} ${toks[i - 1]} ${unitTok}` };
+    if (n !== null && /\b(next|coming|within|in|upcoming|over|for)\b/.test(` ${lead} `) && !isPastContext) return { value: spanHorizon(n, unit, asOf), text: `${lead.split(' ').pop()} ${toks[i - 1]} ${unitTok}` };
     if (n === null && (toks[i - 1] === 'next' || toks[i - 1] === 'coming')) {
       if (unit === 'year') return { value: { from: iso(y0 + 1, 1, 1), to: iso(y0 + 1, 12, 31) }, text: `${toks[i - 1]} ${unitTok}` };
       if (unit === 'month') {
@@ -382,11 +390,15 @@ export function extractHorizon(t: Text, asOf: string): { value: Horizon; text: s
       }
       return { value: 'now', text: `${toks[i - 1]} ${unitTok}` };
     }
-    if (n === null && toks[i - 1] === 'this') {
+    const thisWithAdj =
+      n === null &&
+      (toks[i - 1] === 'this' ||
+        (toks[i - 3] === 'this' && toks[i - 2] === 'a' && /^(good|right|great|better|bad|auspicious|favourable|favorable|lucky|tough)$/.test(toks[i - 1] ?? '')));
+    if (thisWithAdj) {
       if (unit === 'year') {
-        return { value: { from: isPastContext ? iso(y0, 1, 1) : asOf, to: isPastContext ? asOf : iso(y0, 12, 31) }, text: `${toks[i - 1]} ${unitTok}` };
+        return { value: { from: isPastContext ? iso(y0, 1, 1) : asOf, to: isPastContext ? asOf : iso(y0, 12, 31) }, text: 'this year' };
       }
-      return { value: 'now', text: `${toks[i - 1]} ${unitTok}` };
+      return { value: 'now', text: `this ${unitTok}` };
     }
   }
 

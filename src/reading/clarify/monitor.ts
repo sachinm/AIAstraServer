@@ -58,6 +58,11 @@ export interface ClarifyMonitorVerdict {
   reason_code: string;
   subject_person: string | null;
   dismissed: boolean;
+  skip_all: boolean;
+  urgency_bypass: boolean;
+  decomposed_count: number;
+  question_type: string | null;
+  routed_flow: string | null;
   review_action: 'proceed' | 'suggest' | 'safety_gate' | null;
   flags: string[];
 }
@@ -73,9 +78,9 @@ const BUCKET_TARGET_AGENT: Record<string, string> = {
   health_windows: 'reading.specialist.health_longevity',
   spiritual_purpose: 'reading.specialist.spiritual_moksha',
   time_window_outlook: 'reading.oracle.R6',
-  chart_technical: 'reading.fast',
+  chart_technical: 'reading.chart_lookup',
   chart_explanation: 'reading.oracle.R1',
-  explain_term: 'reading.oracle.synthesis',
+  explain_term: 'reading.utility_responder',
   unknown: 'reading.oracle.synthesis',
 };
 
@@ -242,6 +247,11 @@ export function evaluateClarifyMonitor(
     reason_code: diagnosisCode,
     subject_person: subjectPerson,
     dismissed: state?.dismissed === true || record.intent.clarified?.dismissed === true,
+    skip_all: state?.skipAll === true || record.intent.clarified?.skipAll === true,
+    urgency_bypass: state?.urgency === 'high' || record.intent.clarified?.urgency === 'high',
+    decomposed_count: state?.decomposedQuestions?.length ?? record.intent.clarified?.decomposedQuestions?.length ?? 0,
+    question_type: state?.questionType ?? record.intent.analyticsQuestionType ?? null,
+    routed_flow: state?.flowRoute ?? record.intent.flowRoute ?? null,
     review_action: state?.reviewAction ?? null,
     flags,
   };

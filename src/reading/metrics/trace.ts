@@ -59,6 +59,8 @@ function analystOf(name: string): string | null {
  * `reading.clarify`; every other step `reading.step`.
  */
 export function agentIdOf(name: string, kind: AgentKind = agentKindOf(name)): string {
+  if (name === 'chart_lookup') return 'reading.chart_lookup';
+  if (name === 'utility_responder') return 'reading.utility_responder';
   switch (kind) {
     case 'specialist': {
       const a = analystOf(name);
@@ -83,6 +85,8 @@ export function agentIdOf(name: string, kind: AgentKind = agentKindOf(name)): st
 
 /** The catalogue technique of a span: `general.<analyst>`, `general.reader`, and the General rows of the other roles; null for a step. */
 export function techniqueIdOf(name: string, kind: AgentKind = agentKindOf(name)): string | null {
+  if (name === 'chart_lookup') return 'general.chart_lookup';
+  if (name === 'utility_responder') return 'general.utility_lookup';
   switch (kind) {
     case 'specialist': {
       const a = analystOf(name);
@@ -163,6 +167,13 @@ export interface TraceLabels {
   tables_written?: Array<{ table: string; count: number }> | null;
   /** M35 (docs/admin/06): post-reading deterministic Clarify Monitor verdict */
   clarify_monitor?: unknown;
+  /** M63 (Clarify v2): non-PII analytics tags for question type, routed flow, clarify outcome, and kundli attribution */
+  kundli_id?: string | null;
+  question_type?: string | null;
+  question_subtype?: string | null;
+  routed_flow?: string | null;
+  clarify_outcome?: string | null;
+  question_source?: string | null;
 }
 
 /** Optional per-call detail for traceModelCall. */
@@ -204,6 +215,8 @@ const M29_SPAN_COLUMNS = ['agent_id', 'technique_id', 'category'] as const;
 const M31_TRACE_COLUMNS = ['techniques'] as const;
 /** Columns added by M35 on traces (tables_written, clarify_monitor, docs/admin/06). */
 const M35_TRACE_COLUMNS = ['tables_written', 'clarify_monitor'] as const;
+/** Columns added by M63 on traces (Clarify v2 non-PII question-type & flow analytics). */
+const M63_TRACE_COLUMNS = ['kundli_id', 'question_type', 'question_subtype', 'routed_flow', 'clarify_outcome', 'question_source'] as const;
 
 const isMissingColumn = (err: unknown): boolean => {
   const e = err as { code?: string; meta?: { code?: string } } | null;
@@ -221,6 +234,7 @@ let m24MissingUntil = 0;
 let m29MissingUntil = 0;
 let m31MissingUntil = 0;
 let m35MissingUntil = 0;
+let m63MissingUntil = 0;
 
 type Stage = { strip: readonly string[]; mark?: () => void };
 
@@ -255,12 +269,17 @@ export function prismaTraceStore(db: Pick<PrismaClient, 'readingTrace' | 'readin
     m35MissingUntil = Date.now() + STORE_RETRY_MS;
     console.warn(JSON.stringify({ msg: 'reading metrics: M35 trace columns missing (migration M35 not applied); writing without them' }));
   };
+  const markM63 = () => {
+    m63MissingUntil = Date.now() + STORE_RETRY_MS;
+    console.warn(JSON.stringify({ msg: 'reading metrics: M63 analytics columns missing (migration M63 not applied); writing without them' }));
+  };
   const spanStages: Stage[] = [{ strip: [] }, { strip: M29_SPAN_COLUMNS, mark: markM29 }, { strip: [...M29_SPAN_COLUMNS, ...M24_SPAN_COLUMNS], mark: markM24 }];
   const traceStages: Stage[] = [
     { strip: [] },
-    { strip: M35_TRACE_COLUMNS, mark: markM35 },
-    { strip: [...M35_TRACE_COLUMNS, ...M31_TRACE_COLUMNS], mark: markM31 },
-    { strip: [...M35_TRACE_COLUMNS, ...M31_TRACE_COLUMNS, ...M24_TRACE_COLUMNS], mark: markM24 },
+    { strip: M63_TRACE_COLUMNS, mark: markM63 },
+    { strip: [...M63_TRACE_COLUMNS, ...M35_TRACE_COLUMNS], mark: markM35 },
+    { strip: [...M63_TRACE_COLUMNS, ...M35_TRACE_COLUMNS, ...M31_TRACE_COLUMNS], mark: markM31 },
+    { strip: [...M63_TRACE_COLUMNS, ...M35_TRACE_COLUMNS, ...M31_TRACE_COLUMNS, ...M24_TRACE_COLUMNS], mark: markM24 },
   ];
   return {
     startRun: (row) => db.readingTrace.create({ data: row }),
@@ -271,7 +290,7 @@ export function prismaTraceStore(db: Pick<PrismaClient, 'readingTrace' | 'readin
     },
     finishRun: (runId, data) => {
       const now = Date.now();
-      const start = now < m24MissingUntil ? 3 : now < m31MissingUntil ? 2 : now < m35MissingUntil ? 1 : 0;
+      const start = now < m24MissingUntil ? 4 : now < m31MissingUntil ? 3 : now < m35MissingUntil ? 2 : now < m63MissingUntil ? 1 : 0;
       return tolerant(traceStages, start, (strip) => db.readingTrace.updateMany({ where: { run_id: runId }, data: strip.length ? without(data, strip) : data }));
     },
   };
@@ -284,6 +303,7 @@ export function resetTraceStoreForTests(): void {
   m29MissingUntil = 0;
   m31MissingUntil = 0;
   m35MissingUntil = 0;
+  m63MissingUntil = 0;
 }
 
 /**
@@ -297,7 +317,22 @@ export function isPermanent(err: unknown): boolean {
   return err instanceof TypeError || codes.some((c) => ['P2021', 'P2022', '42P01', '42703'].includes(c)) || /does not exist/i.test(e?.message ?? '');
 }
 
-const LABEL_KEYS = ['bucket', 'template', 'tier', 'route', 'subjects', 'techniques', 'tables_written', 'clarify_monitor'] as const;
+const LABEL_KEYS = [
+  'bucket',
+  'template',
+  'tier',
+  'route',
+  'subjects',
+  'techniques',
+  'tables_written',
+  'clarify_monitor',
+  'kundli_id',
+  'question_type',
+  'question_subtype',
+  'routed_flow',
+  'clarify_outcome',
+  'question_source',
+] as const;
 
 const costOf = (u: Usage, on: string): number | null => (priceFor(u.model, on) ? usageCostUsd(u, on) : null);
 const round6 = (n: number): number => Math.round(n * 1_000_000) / 1_000_000;
@@ -516,7 +551,7 @@ export class RunTrace {
   }
 
   /** Only the labels that were set, so a trace that never labelled writes no label column at all. */
-  private labelColumns(): Pick<Prisma.ReadingTraceUncheckedUpdateManyInput, (typeof LABEL_KEYS)[number]> {
+  private labelColumns(): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const k of LABEL_KEYS) if (this.labels[k] !== undefined) out[k] = this.labels[k];
     return out;

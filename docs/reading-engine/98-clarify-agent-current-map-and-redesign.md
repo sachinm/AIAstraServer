@@ -157,3 +157,17 @@ Before this redesign, `docs/reading-engine/17-clarify-agent.md` was out of date 
 
 - **Addressed in MVP (13 scenarios)**: Technical astrology/dasha lookups (fast-pass + fast-lane), past questions with or without dates, broad/open-ended questions (single dismissible banner), 1-click ignore/skip, nuanced free-text handoff across all 3 flows, already-scoped present/future fast-pass, collapsible "How to ask" tips, multi-area focus suggestion, third-person/sibling disambiguation, safety/declined/minors non-dismissible gates, fail-open timeout & rate-limit resilience, and `CardChat` backward compatibility with skip.
 - **Explicitly Deferred to Cadillac / 1,000+ MAU (9 scenarios)**: Multi-turn conversational coreference & Follow-Up Lane (currently stateless `ask-stream`), deep multi-year historical transits beyond `transit_snapshots` (+12m window), inline two-chart synastry intake (Template T8), 1-tap profile/life-event DB write-back, Hindi/Hinglish localization, interactive birth-time rectification, keystroke preview / page-refresh banner restore, post-answer drill-down pills, and dedicated rambling-voice cleanup.
+
+
+---
+
+## Part C — Clarify v2 Evolution (2026-12-30): Silent-First Parent Router, Cheap Technical/Utility Lanes & 12-Type Analytics
+
+Building directly on Part B (M61), Clarify v2 (`feat/clarify-v2-router-and-cheap-flows`, `feat/clarify-v2-reflective-banner`, additive migration `M63`) completes the transition from an interrogation gate into an **additive, silent-first General Reading router**:
+
+1. **Parent vs. Child Separation:** Parent `reading.clarify` (`general.clarify`) owns General Reading chat routing; Child `reading.clarify.card` (`card.clarify`, `src/reading/cardChat/clarify.ts`) owns Dashboard Card chat (`question_source='card_chat'`) without triggering General Reading flow switches.
+2. **Silent-First Default (`>= 75%` zero-question proceed) & Dedicated Cheap Flows:** Direct multi-school technical Vedic queries route to `technical_chart_lane` (`src/reading/chartLookup/{extractor.ts,runLookup.ts}`, `reading.chart_lookup`), and date/Panchang/glossary queries route to `utility_panchang_lane` (`reading.utility_responder`) via `READING_MODEL_CHART_LOOKUP` — never invoking frontier Oracle or Personalizer.
+3. **Chart-Placement Policy Removed:** Stripped `"Charts are never shown / I cannot reveal that information for you here."` from `oracle/system.md`, `registry.ts`, and PostgreSQL `system_prompts` (`oracle/system`, `pvr_oracle`, `clarify.system`), consuming normal question quota silently under self-only RBAC.
+4. **Reflection, Compound Splitting, Urgency Bypass & True Skip-All:** Added `< 1ms` `detectUrgency()` (`src/reading/clarify/urgency.ts`), therapist-style reflection + `1–3` purpose-explicit questions + up to `3` decomposed sub-questions, single-click `skipAll` entire-set bypass across banner & stepped flows, session opt-out toggle in `ChatSection.tsx`, and removal of `exactQuery` boilerplate hijack lines.
+5. **12-Type Question Analytics Logging (`M63`):** Persists non-PII `kundli_id`, `question_type`, `question_subtype`, `routed_flow`, `clarify_outcome`, and `question_source` across `messages`, `reading_runs`, and `reading_traces`.
+6. **34-Case Pre-Release Benchmark Gate:** `evals/clarify/{dataset.ts,rubric.ts,run.ts}` verifies `>= 92%` score, `0` critical fails, and `100%` cheap-lane accuracy across candidate low-cost models (`gemini-3.1-flash-lite`, `gemini-2.5-flash-lite`, Bedrock Gemma 3 / Claude Haiku / GPT-OSS / Nova) before public rollout.
