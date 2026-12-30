@@ -58,6 +58,9 @@ import { activationFor, type ActivationRow } from './digest/activation.js';
 import type { DigestView } from './digest/types.js';
 import { personIn } from './oracle/readers.js';
 import { runCodeReaders, runCodeReadersCached, toFinding, type CodeFinding } from './codeReaders/readers.js';
+import { classifyRules } from './buckets/classifier.js';
+import { inferQuestionRoutingBaseline } from './clarify/questionTypes.js';
+import { runCheapLookup } from './chartLookup/runLookup.js';
 
 export class ReadingUnavailableError extends Error {
   constructor(public reason: 'dossier_missing' | 'disabled', message?: string) {
@@ -105,7 +108,9 @@ export const MAX_STORED_THINKING_CHARS = 60_000;
 
 export interface ReadingRunRecord {
   runId: string;
-  flow: 'single' | 'graph' | 'oracle' | 'safety';
+  flow: 'single' | 'graph' | 'oracle' | 'safety' | 'technical_chart_lane' | 'utility_panchang_lane';
+  /** Kundli id attributed to this question/run (M63 analytics) */
+  kundliId?: string | null;
   /** Oracle flow: every agent's response, held in memory until the turn is saved */
   journal?: ReadingJournal;
   status: 'done' | 'failed';
@@ -230,7 +235,9 @@ export function tailFor(intent: Intent, question: string, asOf: string, shapeByR
     `TODAY: ${asOf}`,
     `USER'S ORIGINAL QUESTION (PRIMARY — ANSWER THIS DIRECTLY):\n${primaryQuestion}`,
     ...(clarified ? [clarified] : []),
-    ...(intent.clarifyText ? [`ROUTING FOCUS (SECONDARY METADATA — DO NOT LET THIS OVERRIDE THE ORIGINAL QUESTION): ${intent.clarifyText}`] : []),
+    ...(!intent.clarified && intent.clarifyText
+      ? [`ROUTING FOCUS (SECONDARY METADATA — DO NOT LET THIS OVERRIDE THE ORIGINAL QUESTION): ${intent.clarifyText}`]
+      : []),
     shape,
   ];
   if (intent.safety === 'medical') parts.push('The question touches health: give the astrological indication only and say plainly that it is not medical advice.');
@@ -353,9 +360,39 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
   const budget = new OperationBudget('reading.ask', opts.spendCapUsd, asOf);
   budget.add(intake.usage);
   emit({ type: 'stage', name: 'intake', status: 'done', ms: intake.ms });
-  // technique labels for the metrics (docs/admin/01 §4.1.6); `subjects` is narrowed below to what actually fans out, and
-  // `techniques` is written once the flow and the digest are known
-  currentTrace()?.label({ bucket: intent.classification?.bucket ?? null, template: intent.classification?.template ?? null, subjects: intent.subjects.length });
+  // Populate Clarify v2 question-type & multi-agent flow routing baseline if caller bypassed /api/chat/clarify-review
+  const hzForDir = horizonRange(intent.horizon, asOf);
+  const timeDir: 'past' | 'present' | 'future' | 'life' | 'unspecified' =
+    intent.horizon === 'life'
+      ? 'life'
+      : intent.horizon === 'now'
+        ? 'present'
+        : hzForDir.to < asOf
+          ? 'past'
+          : 'future';
+  if (!intent.flowRoute || !intent.analyticsQuestionType) {
+    const ruleCls = intent.classification ?? classifyRules(question, asOf);
+    const baseline = inferQuestionRoutingBaseline(question, ruleCls, timeDir);
+    if (!intent.flowRoute) intent.flowRoute = baseline.flowRoute;
+    if (!intent.analyticsQuestionType) intent.analyticsQuestionType = baseline.questionType;
+    if (!intent.questionSubtype) intent.questionSubtype = baseline.questionSubtype;
+    if (!intent.selectedTechniques?.length) intent.selectedTechniques = baseline.selectedTechniques;
+    if (!intent.lookupSlices?.length) intent.lookupSlices = baseline.lookupSlices;
+    if (!intent.clarifyOutcome) intent.clarifyOutcome = intent.clarified?.dismissed ? 'suggested_skipped_all' : 'silent_routed';
+    if (!intent.questionSource) intent.questionSource = 'general_chat';
+  }
+
+  // technique labels for the metrics (docs/admin/01 §4.1.6 + M63 question-type analytics)
+  currentTrace()?.label({
+    bucket: intent.classification?.bucket ?? null,
+    template: intent.classification?.template ?? null,
+    subjects: intent.subjects.length,
+    question_type: intent.analyticsQuestionType ?? null,
+    question_subtype: intent.questionSubtype ?? null,
+    routed_flow: intent.flowRoute ?? null,
+    clarify_outcome: intent.clarifyOutcome ?? null,
+    question_source: intent.questionSource ?? 'general_chat',
+  });
   emit({ type: 'intent', runId, intent: summarizeIntent(intent), source: intake.source });
 
   const baseRecord = {
@@ -375,11 +412,130 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
     return { answerText: SELF_HARM_RESPONSE, requestPayload: { provider: 'gemini', engine: 'reading', flow: 'safety', safety: 'self_harm', run_id: runId }, responsePayload: { provider: 'gemini', streamed: true, content: SELF_HARM_RESPONSE, safety: 'self_harm' }, record };
   }
 
+  // 2b. Dedicated ultra-cheap Utility / Date / Panchang / Glossary lane (NEVER invokes Oracle, Personalizer, or dossier!)
+  if (intent.flowRoute === 'utility_panchang_lane') {
+    emit({ type: 'stage', name: 'utility_responder', status: 'start' });
+    const lookupRes = await runCheapLookup({
+      mode: 'utility_panchang_lane',
+      question: intent.clarified?.originalQuestion?.trim() || question,
+      userId,
+      prisma: opts.dataLoader ? null : prisma,
+      asOf,
+      slices: intent.lookupSlices ?? ['today_date'],
+      onDelta: opts.onDelta,
+      cacheOwner: { userId },
+    });
+    usages.push(...lookupRes.usage);
+    timings.synthesize = lookupRes.ms;
+    timings.total = Date.now() - tStart;
+    emit({ type: 'stage', name: 'utility_responder', status: 'done', ms: lookupRes.ms });
+    currentTrace()?.label({ techniques: ['general.utility_lookup'] });
+    const costUsd = totalCostUsd(usages);
+    const record: ReadingRunRecord = {
+      ...baseRecord,
+      kundliId: null,
+      flow: 'utility_panchang_lane',
+      status: 'done',
+      factsVersion: null,
+      dossierHash: null,
+      transitSnapshotId: null,
+      packHashes: {},
+      findings: null,
+      windows: null,
+      agreement: null,
+      answer: lookupRes.answerText,
+      thinking: null,
+      models: { utility_responder: lookupRes.model },
+      usage: usages,
+      costUsd,
+      timingsMs: timings,
+      cache: { slicesIncluded: lookupRes.slicesIncluded, missingSlices: lookupRes.missingSlices, priceTable: PRICE_TABLE_VERSION },
+      droppedClaims: 0,
+      errors,
+    };
+    return {
+      answerText: lookupRes.answerText,
+      requestPayload: { provider: 'cheap_lookup', engine: 'reading', flow: 'utility_panchang_lane', run_id: runId, intent, models: record.models },
+      responsePayload: { provider: 'cheap_lookup', streamed: true, content: lookupRes.answerText, usage: usages, timings_ms: timings, cost_usd: costUsd },
+      record,
+    };
+  }
+
   // 3. data
   const tData = Date.now();
   const data = await dataPromise;
   timings.dataWait = Date.now() - tData;
   if (!data) throw new ReadingUnavailableError('dossier_missing', 'chart facts are not available yet');
+  currentTrace()?.label({ kundli_id: data.kundliId });
+
+  // 3b. Dedicated ultra-cheap Technical Chart Lookup lane (reads stored Radha digest/dossier slice ONLY; NEVER invokes Oracle or Personalizer!)
+  if (intent.flowRoute === 'technical_chart_lane') {
+    const tDigestCheap = Date.now();
+    const cheapDigest: DigestView | null =
+      opts.digest !== undefined
+        ? opts.digest
+        : opts.dataLoader
+          ? null
+          : await digestWithin(prisma, data.kundliId, DIGEST_WAIT_MS);
+    const cheapActivation: readonly ActivationRow[] | null =
+      opts.activation !== undefined
+        ? opts.activation
+        : !cheapDigest || opts.dataLoader
+          ? null
+          : await activationWithin(prisma, data.kundliId, horizonRange(intent.horizon, asOf), DIGEST_WAIT_MS);
+    timings.digest = Date.now() - tDigestCheap;
+    emit({ type: 'stage', name: 'chart_lookup', status: 'start' });
+    const lookupRes = await runCheapLookup({
+      mode: 'technical_chart_lane',
+      question: intent.clarified?.originalQuestion?.trim() || question,
+      userId,
+      kundliId: data.kundliId,
+      prisma: opts.dataLoader ? null : prisma,
+      asOf,
+      horizon: intent.horizon,
+      slices: intent.lookupSlices?.length ? intent.lookupSlices : ['d1_planets', 'd1_houses'],
+      digest: cheapDigest,
+      activation: cheapActivation,
+      dossier: data.dossier,
+      transits: data.transits,
+      onDelta: opts.onDelta,
+      cacheOwner: { userId, kundliId: data.kundliId },
+    });
+    usages.push(...lookupRes.usage);
+    timings.synthesize = lookupRes.ms;
+    timings.total = Date.now() - tStart;
+    emit({ type: 'stage', name: 'chart_lookup', status: 'done', ms: lookupRes.ms });
+    currentTrace()?.label({ techniques: ['general.chart_lookup'] });
+    const costUsd = totalCostUsd(usages);
+    const record: ReadingRunRecord = {
+      ...baseRecord,
+      kundliId: data.kundliId,
+      flow: 'technical_chart_lane',
+      status: 'done',
+      factsVersion: data.factsVersion,
+      dossierHash: data.dossierHash,
+      transitSnapshotId: data.transitSnapshotId,
+      packHashes: {},
+      findings: null,
+      windows: null,
+      agreement: null,
+      answer: lookupRes.answerText,
+      thinking: null,
+      models: { chart_lookup: lookupRes.model },
+      usage: usages,
+      costUsd,
+      timingsMs: timings,
+      cache: { slicesIncluded: lookupRes.slicesIncluded, missingSlices: lookupRes.missingSlices, priceTable: PRICE_TABLE_VERSION },
+      droppedClaims: 0,
+      errors,
+    };
+    return {
+      answerText: lookupRes.answerText,
+      requestPayload: { provider: 'cheap_lookup', engine: 'reading', flow: 'technical_chart_lane', run_id: runId, intent, models: record.models },
+      responsePayload: { provider: 'cheap_lookup', streamed: true, content: lookupRes.answerText, usage: usages, timings_ms: timings, cost_usd: costUsd },
+      record,
+    };
+  }
 
   // the oracle flow reads one subject per query: the other parts follow as readings of their own, each with its own budget
   const oracleFlow = flowWanted === 'oracle' && !isFastLane(intent);
@@ -677,7 +833,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
   if (intake.usage) models.intake = modelFor('intake');
 
   const record: ReadingRunRecord = {
-    ...baseRecord, flow, status: 'done', factsVersion: data.factsVersion, dossierHash: data.dossierHash, transitSnapshotId: data.transitSnapshotId, packHashes, findings, windows, agreement,
+    ...baseRecord, kundliId: data.kundliId, flow, status: 'done', factsVersion: data.factsVersion, dossierHash: data.dossierHash, transitSnapshotId: data.transitSnapshotId, packHashes, findings, windows, agreement,
     answer, thinking: thinkingText || null, models, usage: usages, costUsd, timingsMs: timings,
     ...(journal ? { journal } : {}),
     cache: {

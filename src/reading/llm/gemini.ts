@@ -152,11 +152,12 @@ export function thinkingConfigFor(model: string, thinking: Thinking, includeThou
 }
 
 export function buildRequestBody(o: GeminiCallOptions, cacheName: string | null = null, kind: ChosenCache['kind'] = 'base'): Record<string, unknown> {
+  const supportsThinking = !/^gemma/i.test(o.model);
   const generationConfig: Record<string, unknown> = {
     temperature: o.temperature ?? 0.4,
     topP: o.topP ?? 0.9,
     maxOutputTokens: o.maxOutputTokens ?? 4096,
-    thinkingConfig: thinkingConfigFor(o.model, o.thinking ?? 'low', o.includeThoughts === true),
+    ...(supportsThinking ? { thinkingConfig: thinkingConfigFor(o.model, o.thinking ?? 'low', o.includeThoughts === true) } : {}),
   };
   if (o.responseSchema) {
     generationConfig.responseMimeType = 'application/json';

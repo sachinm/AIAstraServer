@@ -142,23 +142,65 @@ export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDe
         (r) => ({ status: 'done', clarifyRunId: r.runId || null }),
       );
       if (out.action === 'declined') {
-        return res.json({ action: 'declined', category: out.declined.category, reply: out.declined.reply, ms: out.ms });
+        return res.json({
+          action: 'declined',
+          category: out.declined.category,
+          reply: out.declined.reply,
+          questionType: out.questionType,
+          flowRoute: out.flowRoute,
+          ms: out.ms,
+        });
       }
       if (out.action === 'safety_gate') {
-        return res.json({ action: 'safety_gate', runId: out.runId, criterion: out.criterion, question: out.question, chips: out.chips, ms: out.ms });
+        return res.json({
+          action: 'safety_gate',
+          runId: out.runId,
+          criterion: out.criterion,
+          question: out.question,
+          chips: out.chips,
+          questionType: out.questionType,
+          flowRoute: out.flowRoute,
+          ms: out.ms,
+        });
       }
       if (out.action === 'suggest') {
         return res.json({
           action: 'suggest',
           runId: out.runId,
           reason: out.reason,
+          urgency: out.urgency,
+          synthesizedIntent: out.synthesizedIntent,
+          questionType: out.questionType,
+          questionSubtype: out.questionSubtype,
+          flowRoute: out.flowRoute,
+          selectedTechniques: out.selectedTechniques,
+          lookupSlices: out.lookupSlices,
+          reflection: out.reflection,
+          confirmPrompt: out.confirmPrompt,
+          decomposedQuestions: out.decomposedQuestions,
+          questions: out.questions,
           suggestion: out.suggestion,
           chips: out.chips,
           detected: out.detected,
           ms: out.ms,
         });
       }
-      return res.json({ action: 'proceed', runId: out.runId, reason: out.reason, detected: out.detected, ms: out.ms });
+      return res.json({
+        action: 'proceed',
+        runId: out.runId,
+        reason: out.reason,
+        urgency: out.urgency,
+        ...(out.ackLine ? { ackLine: out.ackLine } : {}),
+        synthesizedIntent: out.synthesizedIntent,
+        questionType: out.questionType,
+        questionSubtype: out.questionSubtype,
+        flowRoute: out.flowRoute,
+        selectedTechniques: out.selectedTechniques,
+        lookupSlices: out.lookupSlices,
+        decomposedQuestions: out.decomposedQuestions,
+        detected: out.detected,
+        ms: out.ms,
+      });
     } catch (e) {
       logChatProviderError('clarify-review', e);
       // Fail open so a clarifier error never blocks a reading
@@ -169,16 +211,28 @@ export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDe
   app.post('/api/chat/answer', async (req, res) => {
     const userId = await deps.requireUser(req, res);
     if (!userId) return;
-    const { runId, value, viaChip, tz } = req.body as { runId?: string; value?: string; viaChip?: boolean; tz?: unknown };
-    if (!runId || typeof value !== 'string' || !value.trim()) return res.status(400).json({ error: 'runId and value are required' });
+    const { runId, value, viaChip, tz, skipAll } = req.body as {
+      runId?: string;
+      value?: string;
+      viaChip?: boolean;
+      tz?: unknown;
+      skipAll?: boolean;
+    };
+    if (!runId || (skipAll !== true && (typeof value !== 'string' || !value.trim()))) {
+      return res.status(400).json({ error: 'runId and value are required' });
+    }
     try {
       // tz: the browser's IANA timezone, sent with the "Where are you living now?" answer (validated before storing)
       const r = await withRunTrace(deps.prisma, { runId: randomUUID(), userId, kind: 'clarify', flow: 'clarify', clarifyRunId: runId }, () =>
-        answerClarify(deps.prisma, store(), userId, runId, value, viaChip === true, { tz: normalizeTimeZone(tz), ...(deps.locationStore ? { locationStore: deps.locationStore } : {}) })
+        answerClarify(deps.prisma, store(), userId, runId, typeof value === 'string' ? value : 'skip', viaChip === true, {
+          tz: normalizeTimeZone(tz),
+          skipAll: skipAll === true,
+          ...(deps.locationStore ? { locationStore: deps.locationStore } : {}),
+        })
       );
       if ('error' in r) return res.status(r.error === 'not_found' ? 404 : 409).json({ error: r.error });
       if (r.declined) return res.json({ type: 'declined', runId, category: r.declined.category, reply: r.declined.reply });
-      return res.json(r.event ?? { type: 'ready', runId });
+      return res.json(r.event ?? { type: 'ready', runId, skippedAll: r.state.skipAll === true });
     } catch (e) {
       logChatProviderError('clarify-answer', e);
       return res.status(500).json({ error: 'clarify_failed' });
@@ -206,11 +260,12 @@ export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDe
   app.post('/api/chat/confirm-stream', async (req, res) => {
     const userId = await deps.requireUser(req, res);
     if (!userId) return;
-    const { runId, chatId, edits, skip } = req.body as {
+    const { runId, chatId, edits, skip, skipAll } = req.body as {
       runId?: string;
       chatId?: string | null;
       edits?: { horizon?: string; bucket?: string };
       skip?: boolean;
+      skipAll?: boolean;
     };
     if (!runId) return res.status(400).json({ error: 'runId is required' });
     // a card's first question (docs/reading-engine/85): the card's answer, under the send's own cardchat key
@@ -230,7 +285,11 @@ export function registerClarifyRoutes(app: express.Express, deps: ClarifyRouteDe
     const gate = questionGate(deps.prisma);
     const allowed = await gate.check(userId);
     if (!allowed.ok) return res.status(402).json(quotaBody(allowed.usage));
-    const c = await confirmAndBuildIntent(store(), userId, runId, { ...(edits ?? {}), ...(skip === true ? { skip: true } : {}) });
+    const c = await confirmAndBuildIntent(store(), userId, runId, {
+      ...(edits ?? {}),
+      ...(skip === true ? { skip: true } : {}),
+      ...(skipAll === true ? { skipAll: true } : {}),
+    });
     if ('error' in c) return res.status(c.error === 'not_found' ? 404 : 409).json({ error: c.error });
     // where the question is asked (optional browser location, rounded to two decimals); absent -> the birth place
     const questionPlace = parseClientPlace(req.body);

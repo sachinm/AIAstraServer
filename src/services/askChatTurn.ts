@@ -9,39 +9,73 @@ import { prismaJournalWriter } from '../reading/oracle/journal.js';
 import type { ChartStatus } from './chartStatusService.js';
 import { cardThreadFor } from '../reading/cardChat/thread.js';
 
+const isMissingColumnError = (err: unknown): boolean => {
+  const e = err as { code?: string; meta?: { code?: string } } | null;
+  return e?.code === 'P2022' || e?.code === '42703' || e?.meta?.code === '42703';
+};
+
+function analyticsFieldsFor(r?: ReadingRunRecord, isCard?: boolean) {
+  const intent = r?.intent;
+  return {
+    kundli_id: r?.kundliId ?? null,
+    question_type: intent?.analyticsQuestionType ?? null,
+    question_subtype: intent?.questionSubtype ?? null,
+    routed_flow: intent?.flowRoute ?? r?.flow ?? null,
+    clarify_outcome: intent?.clarifyOutcome ?? null,
+    question_source: isCard ? 'card_chat' : intent?.questionSource ?? 'general_chat',
+  };
+}
+
 /** Observability row for one reading. A failure here must never fail the chat turn. */
-async function persistReadingRun(db: PrismaClient, userId: string, chatId: string, messageId: string, r: ReadingRunRecord): Promise<void> {
+async function persistReadingRun(
+  db: PrismaClient,
+  userId: string,
+  chatId: string,
+  messageId: string,
+  r: ReadingRunRecord,
+  isCard = false,
+): Promise<void> {
+  const baseData = {
+    id: r.runId,
+    user_id: userId,
+    chat_id: chatId,
+    message_id: messageId,
+    status: r.status,
+    question: r.question,
+    intent: r.intent as unknown as Prisma.InputJsonValue,
+    facts_version: r.factsVersion,
+    dossier_hash: r.dossierHash,
+    transit_snapshot_id: r.transitSnapshotId,
+    pack_hashes: r.packHashes as unknown as Prisma.InputJsonValue,
+    findings: (r.findings ?? undefined) as Prisma.InputJsonValue | undefined,
+    windows: (r.windows ?? undefined) as Prisma.InputJsonValue | undefined,
+    agreement: (r.agreement ?? undefined) as Prisma.InputJsonValue | undefined,
+    answer: r.answer,
+    thinking: r.thinking,
+    models: r.models as unknown as Prisma.InputJsonValue,
+    usage: r.usage as unknown as Prisma.InputJsonValue,
+    cost_usd: r.costUsd,
+    timings_ms: r.timingsMs as unknown as Prisma.InputJsonValue,
+    cache: r.cache as unknown as Prisma.InputJsonValue,
+    dropped_claims: r.droppedClaims,
+    errors: r.errors as unknown as Prisma.InputJsonValue,
+    prompt_version: r.promptVersion,
+    completed_at: new Date(),
+  };
   try {
     await db.readingRun.create({
       data: {
-        id: r.runId,
-        user_id: userId,
-        chat_id: chatId,
-        message_id: messageId,
-        status: r.status,
-        question: r.question,
-        intent: r.intent as unknown as Prisma.InputJsonValue,
-        facts_version: r.factsVersion,
-        dossier_hash: r.dossierHash,
-        transit_snapshot_id: r.transitSnapshotId,
-        pack_hashes: r.packHashes as unknown as Prisma.InputJsonValue,
-        findings: (r.findings ?? undefined) as Prisma.InputJsonValue | undefined,
-        windows: (r.windows ?? undefined) as Prisma.InputJsonValue | undefined,
-        agreement: (r.agreement ?? undefined) as Prisma.InputJsonValue | undefined,
-        answer: r.answer,
-        thinking: r.thinking,
-        models: r.models as unknown as Prisma.InputJsonValue,
-        usage: r.usage as unknown as Prisma.InputJsonValue,
-        cost_usd: r.costUsd,
-        timings_ms: r.timingsMs as unknown as Prisma.InputJsonValue,
-        cache: r.cache as unknown as Prisma.InputJsonValue,
-        dropped_claims: r.droppedClaims,
-        errors: r.errors as unknown as Prisma.InputJsonValue,
-        prompt_version: r.promptVersion,
-        completed_at: new Date(),
-      },
+        ...baseData,
+        ...analyticsFieldsFor(r, isCard),
+      } as Prisma.ReadingRunUncheckedCreateInput,
     });
   } catch (err) {
+    if (isMissingColumnError(err)) {
+      await db.readingRun.create({ data: baseData }).catch((e2) => {
+        console.error(JSON.stringify({ msg: 'reading run persist failed', runId: r.runId, error: (e2 as Error).message.slice(0, 300) }));
+      });
+      return;
+    }
     console.error(JSON.stringify({ msg: 'reading run persist failed', runId: r.runId, error: (err as Error).message.slice(0, 300) }));
   }
 }
@@ -113,13 +147,27 @@ export async function persistAskTurn(
   const priorMessageCount = await db.message.count({
     where: { chat_id: chat.id },
   });
-  const message = await db.message.create({
-    data: {
-      chat_id: chat.id,
-      question,
-      ai_answer: chatResult.answerText,
-    },
-  });
+  const analytics = analyticsFieldsFor(chatResult.reading, Boolean(opts.card));
+  let message: { id: string };
+  try {
+    message = await db.message.create({
+      data: {
+        chat_id: chat.id,
+        question,
+        ai_answer: chatResult.answerText,
+        ...analytics,
+      } as Prisma.MessageUncheckedCreateInput,
+    });
+  } catch (err) {
+    if (!isMissingColumnError(err)) throw err;
+    message = await db.message.create({
+      data: {
+        chat_id: chat.id,
+        question,
+        ai_answer: chatResult.answerText,
+      },
+    });
+  }
   if (priorMessageCount === 0 && !opts.card) {
     const title = deriveChatTitleFromQuestion(question);
     if (title) {
@@ -138,7 +186,7 @@ export async function persistAskTurn(
       client_delivery_sse: clientDeliverySse,
     },
   });
-  if (chatResult.reading) await persistReadingRun(db, userId, chat.id, message.id, chatResult.reading);
+  if (chatResult.reading) await persistReadingRun(db, userId, chat.id, message.id, chatResult.reading, Boolean(opts.card));
   // the oracle flow's journal writes its agent responses only now, after the Oracle and validator; awaited, because a
   // Lambda freezes once the response is sent. It never throws.
   if (chatResult.reading?.journal) await chatResult.reading.journal.flush(prismaJournalWriter(db), { chatId: chat.id, messageId: message.id });

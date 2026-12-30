@@ -15,7 +15,12 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { getClarifyModelTimeoutMs } from '../../config/env.js';
+import {
+  getClarifyMaxQuestions,
+  getClarifyMaxSubQuestions,
+  getClarifyModelTimeoutMs,
+  isClarifyReflectionEnabled,
+} from '../../config/env.js';
 import type { Usage } from '../types.js';
 import { BUCKETS, BUCKET_IDS, isBucketId, type BucketId } from '../buckets/taxonomy.js';
 import type { ClassifierResult } from '../buckets/classifier.js';
@@ -26,29 +31,34 @@ import { MAX_QUESTIONS, parseHorizonValue, type Ask, type ClarifyState, type Pra
 import { detectTopic } from '../policy/declined.js';
 import { CRITERION_ASTROLOGICAL_PURPOSE, getAgentPrompt, renderPromptTemplate } from '../prompts/registry.js';
 import type { PersonForModel } from '../person/modelContext.js';
+import {
+  CLARIFY_FLOW_ROUTES,
+  inferQuestionRoutingBaseline,
+  isClarifyFlowRoute,
+  isLookupSlice,
+  isQuestionType,
+  isRoutableTechnique,
+  LOOKUP_SLICES,
+  QUESTION_TYPES,
+  ROUTABLE_CHAT_TECHNIQUES,
+  type ClarifyFlowRoute,
+  type LookupSlice,
+  type QuestionType,
+  type RoutableChatTechnique,
+} from './questionTypes.js';
+import type {
+  ClarifyModelReviewV2,
+  ClarifyPurposeQuestion,
+  ClarifySuggestionChip,
+  ClarifySuggestionSlot,
+  DecomposedSubQuestion,
+} from './types.js';
+import { URGENCY_ACK_LINE } from './urgency.js';
 
 export const CLARIFY_MODEL_TIMEOUT_MS = 2500;
 
-export type ClarifySuggestionSlot = 'horizon' | 'bucket' | 'sub_bucket' | 'subject_person' | 'sibling' | 'context';
-
-export interface ClarifySuggestionChip {
-  label: string;
-  append: string;
-  slot: ClarifySuggestionSlot;
-  value: string;
-}
-
-export interface ClarifyModelReview {
-  action: 'proceed' | 'suggest';
-  reason: string;
-  suggestion: string;
-  chips: ClarifySuggestionChip[];
-  detected: {
-    bucket: BucketId;
-    timeDirection: 'past' | 'present' | 'future' | 'life' | 'unspecified';
-    isTechnicalAstrology: boolean;
-  };
-}
+export type { ClarifySuggestionSlot, ClarifySuggestionChip, ClarifyPurposeQuestion, DecomposedSubQuestion };
+export type ClarifyModelReview = ClarifyModelReviewV2;
 
 const BANNED_OUTPUT_RE = /\b(rupees|dollars|lakhs|crores|pyjhora|radha|jhora|remed(?:y|ies)|mantras?|gemstones?|lottery)\b/i;
 
@@ -57,6 +67,57 @@ export const CLARIFY_REVIEW_RESPONSE_SCHEMA = {
   properties: {
     action: { type: 'STRING', enum: ['proceed', 'suggest'] },
     reason: { type: 'STRING' },
+    urgency: { type: 'STRING', enum: ['normal', 'high'] },
+    ackLine: { type: 'STRING' },
+    synthesizedIntent: { type: 'STRING' },
+    questionType: { type: 'STRING', enum: [...QUESTION_TYPES] },
+    questionSubtype: { type: 'STRING' },
+    flowRoute: { type: 'STRING', enum: [...CLARIFY_FLOW_ROUTES] },
+    selectedTechniques: { type: 'ARRAY', items: { type: 'STRING', enum: [...ROUTABLE_CHAT_TECHNIQUES] } },
+    lookupSlices: { type: 'ARRAY', items: { type: 'STRING', enum: [...LOOKUP_SLICES] } },
+    reflection: { type: 'STRING' },
+    confirmPrompt: { type: 'STRING' },
+    decomposedQuestions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          text: { type: 'STRING' },
+          bucket: { type: 'STRING', enum: [...BUCKET_IDS] },
+          questionType: { type: 'STRING', enum: [...QUESTION_TYPES] },
+          flowRoute: { type: 'STRING', enum: [...CLARIFY_FLOW_ROUTES] },
+          timeDirection: { type: 'STRING', enum: ['past', 'present', 'future', 'life', 'unspecified'] },
+        },
+        required: ['id', 'text', 'bucket', 'timeDirection'],
+      },
+    },
+    questions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          slot: { type: 'STRING', enum: ['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context'] },
+          question: { type: 'STRING' },
+          purpose: { type: 'STRING' },
+          chips: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                label: { type: 'STRING' },
+                append: { type: 'STRING' },
+                slot: { type: 'STRING', enum: ['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context'] },
+                value: { type: 'STRING' },
+              },
+              required: ['label', 'append', 'slot', 'value'],
+            },
+          },
+        },
+        required: ['id', 'slot', 'question', 'purpose', 'chips'],
+      },
+    },
     suggestion: { type: 'STRING' },
     chips: {
       type: 'ARRAY',
@@ -81,24 +142,67 @@ export const CLARIFY_REVIEW_RESPONSE_SCHEMA = {
       required: ['bucket', 'timeDirection', 'isTechnicalAstrology'],
     },
   },
-  required: ['action', 'reason', 'suggestion', 'chips'],
+  required: [
+    'action',
+    'reason',
+    'urgency',
+    'synthesizedIntent',
+    'questionType',
+    'flowRoute',
+    'selectedTechniques',
+    'lookupSlices',
+    'reflection',
+    'confirmPrompt',
+    'decomposedQuestions',
+    'questions',
+  ],
 };
+
+const chipZ = z.object({
+  label: z.string().min(1).max(48),
+  append: z.string().min(1).max(120),
+  slot: z.enum(['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context']).catch('context'),
+  value: z.string().min(1).max(80),
+});
 
 const clarifyReviewZ = z.object({
   action: z.enum(['proceed', 'suggest']),
   reason: z.string().catch('model_triage').transform((s) => s.slice(0, 60)),
-  suggestion: z.string().catch('').transform((s) => s.trim().slice(0, 260)),
-  chips: z
+  urgency: z.enum(['normal', 'high']).catch('normal'),
+  ackLine: z.string().catch('').transform((s) => s.trim().slice(0, 140)),
+  synthesizedIntent: z.string().catch('').transform((s) => s.trim().slice(0, 260)),
+  questionType: z.string().catch('general_or_off_topic'),
+  questionSubtype: z.string().catch('').transform((s) => s.trim().slice(0, 60)),
+  flowRoute: z.string().catch('life_reading_targeted'),
+  selectedTechniques: z.array(z.string()).catch([]),
+  lookupSlices: z.array(z.string()).catch([]),
+  reflection: z.string().catch('').transform((s) => s.trim().slice(0, 260)),
+  confirmPrompt: z.string().catch('').transform((s) => s.trim().slice(0, 180)),
+  decomposedQuestions: z
     .array(
       z.object({
-        label: z.string().min(1).max(48),
-        append: z.string().min(1).max(120),
-        slot: z.enum(['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context']).catch('context'),
-        value: z.string().min(1).max(80),
+        id: z.string().catch('q'),
+        text: z.string().min(1).max(200),
+        bucket: z.string().catch('unknown'),
+        questionType: z.string().optional(),
+        flowRoute: z.string().optional(),
+        timeDirection: z.enum(['past', 'present', 'future', 'life', 'unspecified']).catch('unspecified'),
       }),
     )
-    .catch([])
-    .transform((xs) => xs.slice(0, 4)),
+    .catch([]),
+  questions: z
+    .array(
+      z.object({
+        id: z.string().catch('c'),
+        slot: z.enum(['horizon', 'bucket', 'sub_bucket', 'subject_person', 'sibling', 'context']).catch('context'),
+        question: z.string().min(1).max(220),
+        purpose: z.string().catch('').transform((s) => s.trim().slice(0, 160)),
+        chips: z.array(chipZ).catch([]).transform((xs) => xs.slice(0, 4)),
+      }),
+    )
+    .catch([]),
+  suggestion: z.string().catch('').transform((s) => s.trim().slice(0, 260)),
+  chips: z.array(chipZ).catch([]).transform((xs) => xs.slice(0, 4)),
   detected: z
     .object({
       bucket: z.string().catch('unknown'),
@@ -185,12 +289,12 @@ async function callClarifyJson(call: {
           system: call.system,
           parts,
           ...(call.responseSchema ? { responseSchema: call.responseSchema } : {}),
-          cachePrefix: Boolean(call.contextPrefix),
+          cachePrefix: false,
           ...(call.cacheOwner ? { cacheOwner: call.cacheOwner } : {}),
           maxOutputTokens: call.maxTokens,
           timeoutMs: call.timeoutMs,
           temperature: 0,
-          thinking: 'minimal',
+          thinking: /gemma/i.test(call.model) ? 'off' : 'minimal',
         }),
         timeoutPromise,
       ]);
@@ -415,23 +519,45 @@ export async function judgePrashna(
 }
 
 /**
- * Single-turn AI triage for the non-blocking inline Clarify banner (`POST /api/chat/clarify-review`, doc 98).
- * Decides whether to `proceed` directly to the Oracle OR return ONE gentle, dismissible `suggest` tip + 2-4 chips.
- * Always fails open to `proceed` on timeout, API failure, or policy-guard violation so users are never blocked.
+ * Single-turn silent-first AI router & optional reflective triage (`POST /api/chat/clarify-review`, Clarify v2).
+ * Classifies `questionType`, selects `flowRoute` & `selectedTechniques`, defaults to `proceed` (0 questions),
+ * and only emits `suggest` (therapist reflection + decomposed sub-questions + 0-3 purpose-explicit questions)
+ * when genuinely helpful. Always fails open to `proceed` on timeout, API failure, or policy-guard violation.
  */
 export async function reviewQuestionWithModel(
   s: Pick<ClarifyState, 'question' | 'asOf' | 'bucket' | 'card' | 'facts' | 'birthPlace' | 'location'>,
-  cls: Pick<ClassifierResult, 'bucket' | 'confidence' | 'slots'>,
+  cls: Pick<ClassifierResult, 'bucket' | 'subBucket' | 'alsoBuckets' | 'questionKind' | 'confidence' | 'slots' | 'unanswerable'>,
   prisma?: PrismaClient | null,
   cacheOwner?: CacheOwner,
 ): Promise<{ review: ClarifyModelReview | null; usage: Usage | null; driver: 'ai' | 'rules' | 'fail_open' }> {
   const cfg = clarifyModelConfig();
   if (cfg.provider === 'off') return { review: null, usage: null, driver: 'rules' };
+  const maxQ = getClarifyMaxQuestions();
+  const maxSub = getClarifyMaxSubQuestions();
   const detectedHorizon = cls.slots.horizon
     ? typeof cls.slots.horizon.value === 'string'
       ? cls.slots.horizon.value
       : `${cls.slots.horizon.value.from} to ${cls.slots.horizon.value.to}`
     : 'none specified';
+  const hasPastCues =
+    /\b(was|were|did|happened|back\s+then|years?\s+(?:ago|back)|months?\s+(?:ago|back)|last\s+(?:rough\s+patch|year|few\s+years|decade|chapter)|in\s+the\s+past|previously|earlier\s+in\s+(?:my\s+)?life|looking\s+back|fall\s+apart)\b/i.test(
+      s.question,
+    );
+  const timeDir: 'past' | 'present' | 'future' | 'life' | 'unspecified' = !cls.slots.horizon
+    ? hasPastCues
+      ? 'past'
+      : 'unspecified'
+    : cls.slots.horizon.value === 'life'
+      ? 'life'
+      : cls.slots.horizon.value === 'now'
+        ? 'present'
+        : typeof cls.slots.horizon.value === 'string'
+          ? 'future'
+          : cls.slots.horizon.value.from < s.asOf
+            ? 'past'
+            : 'future';
+  const baseline = inferQuestionRoutingBaseline(s.question, cls, timeDir);
+
   try {
     const system = getAgentPrompt('clarify.system', prisma);
     const userTemplate = getAgentPrompt('clarify.review_user', prisma);
@@ -443,11 +569,15 @@ export async function reviewQuestionWithModel(
     const user = renderPromptTemplate(userTemplate, {
       question: s.question.slice(0, 500),
       life_area: BUCKETS[cls.bucket]?.displayName ?? cls.bucket,
+      also_areas: cls.alsoBuckets.length ? cls.alsoBuckets.map((b) => BUCKETS[b]?.displayName ?? b).join(', ') : 'none',
       confidence: String(cls.confidence),
       detected_horizon: detectedHorizon,
+      time_direction: timeDir,
       running_period: runningPeriod,
       known_facts: knownFacts,
       as_of: s.asOf,
+      max_questions: String(maxQ),
+      max_subquestions: String(maxSub),
     });
     const { json, usage } = await callClarifyJson({
       provider: cfg.provider,
@@ -456,7 +586,7 @@ export async function reviewQuestionWithModel(
       system,
       contextPrefix: buildClarifyContextPrefix(s),
       user,
-      maxTokens: 320,
+      maxTokens: 1200,
       timeoutMs: getClarifyModelTimeoutMs(),
       responseSchema: CLARIFY_REVIEW_RESPONSE_SCHEMA,
       ...(cacheOwner ? { cacheOwner } : {}),
@@ -469,30 +599,151 @@ export async function reviewQuestionWithModel(
     const bucket: BucketId = d.detected && isBucketId(d.detected.bucket) ? d.detected.bucket : cls.bucket;
     const detected = {
       bucket,
-      timeDirection: d.detected?.timeDirection ?? 'unspecified',
-      isTechnicalAstrology: d.detected?.isTechnicalAstrology ?? bucket === 'chart_technical',
+      timeDirection: d.detected?.timeDirection ?? timeDir,
+      isTechnicalAstrology:
+        d.detected?.isTechnicalAstrology ??
+        (bucket === 'chart_technical' || d.flowRoute === 'technical_chart_lane'),
     };
-    if (d.action === 'proceed' || detected.isTechnicalAstrology) {
+    const questionType: QuestionType = isQuestionType(d.questionType) ? d.questionType : baseline.questionType;
+    const questionSubtype = d.questionSubtype || baseline.questionSubtype;
+    const flowRoute: ClarifyFlowRoute = isClarifyFlowRoute(d.flowRoute) ? d.flowRoute : baseline.flowRoute;
+    const selectedTechniques: RoutableChatTechnique[] = d.selectedTechniques.filter(isRoutableTechnique);
+    const lookupSlices: LookupSlice[] = d.lookupSlices.filter(isLookupSlice);
+    const safeIntent =
+      d.synthesizedIntent && !BANNED_OUTPUT_RE.test(d.synthesizedIntent) && !detectTopic(d.synthesizedIntent)
+        ? d.synthesizedIntent
+        : s.question.slice(0, 200);
+
+    const safeSubQs: DecomposedSubQuestion[] = d.decomposedQuestions
+      .slice(0, maxSub)
+      .filter((sq) => sq.text && !BANNED_OUTPUT_RE.test(sq.text) && !detectTopic(sq.text))
+      .map((sq, idx) => ({
+        id: sq.id || `q${idx + 1}`,
+        text: sq.text.trim(),
+        bucket: isBucketId(sq.bucket) ? sq.bucket : bucket,
+        questionType: isQuestionType(sq.questionType) ? sq.questionType : questionType,
+        flowRoute: isClarifyFlowRoute(sq.flowRoute) ? sq.flowRoute : flowRoute,
+        timeDirection: sq.timeDirection,
+      }));
+
+    // Urgent, technical, utility, or explicit proceed ALWAYS bypass questioning immediately
+    const forceProceed =
+      d.action === 'proceed' ||
+      d.urgency === 'high' ||
+      detected.isTechnicalAstrology ||
+      flowRoute === 'technical_chart_lane' ||
+      flowRoute === 'utility_panchang_lane';
+
+    if (forceProceed) {
       return {
-        review: { action: 'proceed', reason: d.reason || 'model_proceed', suggestion: '', chips: [], detected },
+        review: {
+          action: 'proceed',
+          reason: d.urgency === 'high' ? 'model_urgency_bypass' : d.reason || 'model_proceed',
+          urgency: d.urgency,
+          ackLine: d.urgency === 'high' ? d.ackLine || URGENCY_ACK_LINE : '',
+          synthesizedIntent: safeIntent,
+          questionType,
+          questionSubtype,
+          flowRoute,
+          selectedTechniques: selectedTechniques.length ? selectedTechniques : baseline.selectedTechniques,
+          lookupSlices: lookupSlices.length ? lookupSlices : baseline.lookupSlices,
+          reflection: '',
+          confirmPrompt: '',
+          decomposedQuestions: safeSubQs,
+          questions: [],
+          suggestion: '',
+          chips: [],
+          detected,
+        },
         usage,
         driver: 'ai',
       };
     }
-    // Policy & conciseness gate on suggestion + chips: any unsafe or bloated output fails open to proceed
-    const words = d.suggestion.split(/\s+/).filter(Boolean).length;
-    if (!d.suggestion || words > 32 || detectTopic(d.suggestion) || BANNED_OUTPUT_RE.test(d.suggestion)) {
+
+    const FUTURE_CHIP_GUARD_RE = /\b(next\s+\d|upcoming|future|ahead|rest\s+of\s+this\s+year|until\s+\w+\s+\d{4})\b/i;
+    const PAST_FALLBACK_CHIPS: ClarifySuggestionChip[] = [
+      { label: 'Last 6 months', append: 'over the last 6 months', slot: 'horizon', value: 'past_6m' },
+      { label: 'Past 1–2 years', append: 'over the past 1 to 2 years', slot: 'horizon', value: 'past_2y' },
+      { label: '3–5 years ago', append: '3 to 5 years ago', slot: 'horizon', value: 'past_5y' },
+    ];
+    const isPastQuery = timeDir === 'past' || detected.timeDirection === 'past';
+
+    // Sanitize purpose-explicit questions (capped 0..maxQ) + backward-compatible flat chips
+    const safeQuestions: ClarifyPurposeQuestion[] = d.questions
+      .slice(0, maxQ)
+      .filter(
+        (q) =>
+          q.question &&
+          q.question.split(/\s+/).filter(Boolean).length <= 32 &&
+          !detectTopic(q.question) &&
+          !BANNED_OUTPUT_RE.test(q.question) &&
+          !BANNED_OUTPUT_RE.test(q.purpose),
+      )
+      .map((q, idx) => {
+        const cleanChips = q.chips.filter(
+          (c) =>
+            !detectTopic(c.label) &&
+            !detectTopic(c.append) &&
+            !BANNED_OUTPUT_RE.test(c.label) &&
+            !BANNED_OUTPUT_RE.test(c.append) &&
+            !(isPastQuery && (q.slot === 'horizon' || c.slot === 'horizon') && FUTURE_CHIP_GUARD_RE.test(c.label)),
+        );
+        return {
+          id: q.id || `c${idx + 1}`,
+          slot: q.slot,
+          question: q.question.trim(),
+          purpose:
+            q.purpose.trim() ||
+            CRITERION_ASTROLOGICAL_PURPOSE[q.slot]?.slice(0, 120) ||
+            'Helps focus the reading on your exact situation.',
+          chips: isPastQuery && q.slot === 'horizon' && cleanChips.length === 0 ? PAST_FALLBACK_CHIPS : cleanChips,
+        };
+      });
+
+    const safeFlatChips = d.chips.filter(
+      (c) =>
+        !detectTopic(c.label) &&
+        !detectTopic(c.append) &&
+        !BANNED_OUTPUT_RE.test(c.label) &&
+        !BANNED_OUTPUT_RE.test(c.append) &&
+        !(isPastQuery && c.slot === 'horizon' && FUTURE_CHIP_GUARD_RE.test(c.label)),
+    );
+    const reflectionRaw = isClarifyReflectionEnabled() ? d.reflection || d.suggestion : d.suggestion || d.reflection;
+    const reflection = reflectionRaw.trim();
+    const reflectionWords = reflection.split(/\s+/).filter(Boolean).length;
+    if (!reflection || reflectionWords > 38 || detectTopic(reflection) || BANNED_OUTPUT_RE.test(reflection)) {
       return { review: null, usage, driver: 'fail_open' };
     }
-    const safeChips = d.chips.filter(
-      (c) => !detectTopic(c.label) && !detectTopic(c.append) && !BANNED_OUTPUT_RE.test(c.label) && !BANNED_OUTPUT_RE.test(c.append),
-    );
+
+    // If model suggested but gave neither decomposedQuestions nor purpose-questions nor chips, fail open to proceed
+    if (safeQuestions.length === 0 && safeSubQs.length < 2 && safeFlatChips.length === 0) {
+      return { review: null, usage, driver: 'fail_open' };
+    }
+
+    const compatChips = safeFlatChips.length ? safeFlatChips : safeQuestions[0]?.chips ?? [];
+    const confirmPrompt =
+      d.confirmPrompt && !BANNED_OUTPUT_RE.test(d.confirmPrompt)
+        ? d.confirmPrompt
+        : 'Confirm to get your answer right away, or pick any optional detail below.';
+
     return {
       review: {
         action: 'suggest',
         reason: d.reason || 'model_suggest',
-        suggestion: d.suggestion,
-        chips: safeChips,
+        urgency: 'normal',
+        ackLine: '',
+        synthesizedIntent: safeIntent,
+        questionType,
+        questionSubtype,
+        flowRoute,
+        selectedTechniques: selectedTechniques.length ? selectedTechniques : baseline.selectedTechniques,
+        lookupSlices: lookupSlices.length ? lookupSlices : baseline.lookupSlices,
+        reflection,
+        confirmPrompt,
+        decomposedQuestions: safeSubQs,
+        questions: safeQuestions,
+        suggestion: reflection,
+        chips: compatChips,
         detected,
       },
       usage,

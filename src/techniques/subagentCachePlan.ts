@@ -528,8 +528,15 @@ export function buildTechniqueSubAgentCachePlan(t: TechniqueDef): TechniqueSubAg
     };
   }
 
-  // 5. Question-scoped chat control-plane LLM techniques (`general.intake`, `general.clarify`, `general.validator`)
-  if (t.id === 'general.intake' || t.id === 'general.clarify' || t.id === 'general.validator') {
+  // 5. Question-scoped chat control-plane & cheap lookup LLM techniques
+  if (
+    t.id === 'general.intake' ||
+    t.id === 'general.clarify' ||
+    t.id === 'general.validator' ||
+    t.id === 'general.chart_lookup' ||
+    t.id === 'general.utility_lookup' ||
+    t.id === 'card.clarify'
+  ) {
     return {
       techniqueId: t.id,
       title: t.title,

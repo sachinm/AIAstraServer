@@ -13,6 +13,14 @@ import { stripBirthFields } from '../reading/self/dossier.js';
 import { chartDataHandler } from './adminChartData.js';
 import { loadsHandler } from './adminLoads.js';
 import { recordAppError } from '../telemetry/appErrors.js';
+import { CLARIFY_BENCHMARK_CASES } from '../reading/clarify/benchmarkDataset.js';
+import {
+  AVAILABLE_CLARIFY_BENCHMARK_MODELS,
+  isAllowedBenchmarkModel,
+  persistClarifyBenchmarkRun,
+  probeClarifyPrompt,
+  runClarifyBenchmarkModel,
+} from '../reading/clarify/benchmarkRunner.js';
 import {
   SELF_PANEL_IDS,
   LOVE_PANEL_IDS,
@@ -307,6 +315,165 @@ export function registerAdminLabRoutes(app: express.Express, deps: AdminLabDeps)
       select: { id: true, created_at: true, trigger: true, clock: true, as_of: true, valid_to: true, digest_version: true, audit: true, cost_usd: true },
     });
     return res.json(stripBirthFields({ items: rows.map((r) => { const a = (r.audit ?? {}) as { verdict?: string; scope?: string }; return { ...r, verdict: a.verdict ?? null, technique: a.scope ?? 'all', audit: undefined }; }) }));
+  });
+
+  // Clarify Agent v2 Benchmark Lab (Admin Panel Engine > Clarify Benchmark): catalog, 34-case runner & single live prompt probe.
+  app.get('/api/admin-lab/clarify-benchmark/catalog', guard, (_req, res) => {
+    return res.json({
+      models: AVAILABLE_CLARIFY_BENCHMARK_MODELS,
+      cases: CLARIFY_BENCHMARK_CASES.map((c) => ({
+        id: c.id,
+        category: c.category,
+        prompt: c.prompt,
+        expectedAction: c.expectedAction,
+        expectedQuestionTypes: c.expectedQuestionTypes,
+        expectedFlowRoutes: c.expectedFlowRoutes,
+        expectedUrgency: c.expectedUrgency ?? null,
+        verifyCheapLookup: Boolean(c.verifyCheapLookup),
+      })),
+    });
+  });
+
+  app.post('/api/admin-lab/clarify-benchmark/run', guard, async (req, res) => {
+    const b = (req.body ?? {}) as {
+      models?: unknown;
+      lookupModel?: unknown;
+      runLabel?: unknown;
+      caseIds?: unknown;
+      runLookupChecks?: unknown;
+      notes?: unknown;
+    };
+    const rawModels = Array.isArray(b.models) ? b.models.filter((m): m is string => typeof m === 'string') : [];
+    const models = (rawModels.length ? rawModels : ['rules-offline-fake']).slice(0, 3);
+    if (!models.every(isAllowedBenchmarkModel)) {
+      return res.status(400).json({ error: 'invalid_model', message: 'One or more requested benchmark models are invalid.' });
+    }
+    const lookupModel = typeof b.lookupModel === 'string' && b.lookupModel.trim() ? b.lookupModel.trim() : undefined;
+    if (lookupModel && !isAllowedBenchmarkModel(lookupModel)) {
+      return res.status(400).json({ error: 'invalid_model', message: 'Requested lookup model is invalid.' });
+    }
+    const caseIds = Array.isArray(b.caseIds)
+      ? b.caseIds.filter((x): x is string => typeof x === 'string').slice(0, 40)
+      : undefined;
+    const runLabel =
+      typeof b.runLabel === 'string' && b.runLabel.trim()
+        ? b.runLabel.trim().slice(0, 80)
+        : `admin-${new Date().toISOString().slice(0, 16)}`;
+    const notes = typeof b.notes === 'string' ? b.notes.trim().slice(0, 300) : null;
+    const actor = (req as express.Request & { adminActor?: VerifiedAdminActor }).adminActor;
+
+    try {
+      const runs = [];
+      for (const model of models) {
+        const isOffline = model === 'rules-offline-fake' || model === 'fake' || model === 'off';
+        const { scorecard, logs, lookupChecks } = await runClarifyBenchmarkModel({
+          model,
+          fake: isOffline,
+          caseIds,
+          runLookupChecks: b.runLookupChecks === true && !isOffline,
+          lookupModel: lookupModel ?? (isOffline ? undefined : model),
+        });
+        let runId: string | null = null;
+        try {
+          const saved = await persistClarifyBenchmarkRun(deps.prisma, {
+            runLabel,
+            triggerSource: 'admin',
+            actorAdminId: actor && actor.actorId !== 'system' ? actor.actorId : null,
+            scorecard,
+            logs,
+            lookupChecks,
+            lookupModelKey: b.runLookupChecks === true && !isOffline ? (lookupModel ?? model) : null,
+            notes,
+          });
+          runId = saved.runId;
+        } catch (persistErr) {
+          console.warn('[admin-lab] clarify benchmark persist failed (M63 applied?):', (persistErr as Error).message);
+        }
+        runs.push({
+          runId,
+          model: scorecard.model,
+          avgScore: scorecard.avgScore,
+          passCount: scorecard.passCount,
+          totalCases: scorecard.totalCases,
+          criticalFailureCount: scorecard.criticalFailureCount,
+          silentProceedRate: scorecard.silentProceedRate,
+          cheapLaneAccuracy: scorecard.cheapLaneAccuracy,
+          p50Ms: scorecard.p50Ms,
+          p95Ms: scorecard.p95Ms,
+          totalCostUsd: scorecard.totalCostUsd,
+          costPer1000QuestionsUsd: scorecard.costPer1000QuestionsUsd,
+          gatePassed: scorecard.gatePassed,
+          rubricAverages: scorecard.rubricAverages,
+          logsCount: logs.length,
+        });
+      }
+
+      await deps.prisma.adminAction
+        ?.create?.({
+          data: {
+            action: 'clarify_benchmark.run',
+            actor_kind: 'admin',
+            actor_admin_id: actor && actor.actorId !== 'system' ? actor.actorId : null,
+            after: { models, runLabel, caseCount: caseIds?.length ?? CLARIFY_BENCHMARK_CASES.length } as object,
+          },
+        })
+        .catch(() => undefined);
+
+      return res.json({ runLabel, runs });
+    } catch (e) {
+      console.error('[admin-lab] clarify-benchmark run failed', (e as Error).message);
+      return res.status(500).json({ error: 'benchmark_run_failed' });
+    }
+  });
+
+  app.post('/api/admin-lab/clarify-benchmark/probe', guard, async (req, res) => {
+    const b = (req.body ?? {}) as {
+      prompt?: unknown;
+      model?: unknown;
+      facts?: unknown;
+      asOf?: unknown;
+      runLookup?: unknown;
+    };
+    const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
+    if (!prompt || prompt.length > 1000) {
+      return res.status(400).json({ error: 'bad_request', message: 'Provide a prompt between 1 and 1000 characters.' });
+    }
+    const model = typeof b.model === 'string' && b.model.trim() ? b.model.trim() : 'rules-offline-fake';
+    if (!isAllowedBenchmarkModel(model)) {
+      return res.status(400).json({ error: 'invalid_model', message: 'Requested model is invalid.' });
+    }
+    const facts: Record<string, string> = {};
+    if (b.facts && typeof b.facts === 'object' && !Array.isArray(b.facts)) {
+      for (const [k, v] of Object.entries(b.facts as Record<string, unknown>)) {
+        if (typeof v === 'string' && k.length <= 64 && v.length <= 120) facts[k] = v;
+      }
+    }
+    const asOf = typeof b.asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.asOf) ? b.asOf : undefined;
+    const actor = (req as express.Request & { adminActor?: VerifiedAdminActor }).adminActor;
+
+    try {
+      const out = await probeClarifyPrompt({
+        prompt,
+        model,
+        facts,
+        asOf,
+        runLookup: b.runLookup === true,
+      });
+      await deps.prisma.adminAction
+        ?.create?.({
+          data: {
+            action: 'clarify_benchmark.probe',
+            actor_kind: 'admin',
+            actor_admin_id: actor && actor.actorId !== 'system' ? actor.actorId : null,
+            after: { model: out.model, action: out.response.action, flowRoute: out.response.flowRoute, questionType: out.response.questionType } as object,
+          },
+        })
+        .catch(() => undefined);
+      return res.json(out);
+    } catch (e) {
+      console.error('[admin-lab] clarify-benchmark probe failed', (e as Error).message);
+      return res.status(500).json({ error: 'benchmark_probe_failed' });
+    }
   });
   return true;
 }

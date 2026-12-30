@@ -1,9 +1,11 @@
 /**
- * The first question on a card goes through Clarify, pre-filled from the card (docs/reading-engine/85 §4 step 2; Sachin,
- * 2026-11-18). The card names the subject and the period on screen, so the clarifier never asks for the life area, the
- * period, the sub-area or whose chart; it asks only for a fact the card cannot know (which sibling, a child's age, where
- * the person lives now), and facts already in person_facts are never asked (the machine reads them). Nothing left to ask
- * means straight to the answer. Follow-ups in the same thread skip it.
+ * Child Card Clarify Agent (`reading.clarify.card` / `card.clarify`, inherits Parent Clarify primitives).
+ *
+ * Scoped strictly to Dashboard Card Chat (`Self`, `Love`, `Work`, docs/reading-engine/85 §4 step 2).
+ * Unlike the Parent General Reading Clarify Router (`reading.clarify` / `general.clarify`), Card Clarify never
+ * switches multi-agent General Reading flows because the card already fixes the board, life area, and period on screen.
+ * It asks only for missing card-unknowable facts (sibling rank, adult child age 18+, or current location) and inherits
+ * Parent `detectUrgency` and one-click `skipAll` entire-set bypass.
  *
  * Selection and wording only: nothing astrological is computed here.
  */
@@ -12,6 +14,10 @@ import { BUCKETS } from '../buckets/taxonomy.js';
 import type { ClarifyCardRef, ClarifyState } from '../clarify/machine.js';
 import type { ClarifySeed } from '../clarify/service.js';
 import type { CardChatBoard, ResolvedCard } from './types.js';
+
+export const CARD_CLARIFY_AGENT_ID = 'reading.clarify.card' as const;
+export const CARD_CLARIFY_TECHNIQUE_ID = 'card.clarify' as const;
+export const CARD_CLARIFY_SOURCE = 'card_chat' as const;
 
 /** the life areas a board's cards speak for, the default first (the question's own area wins when it is one of them) */
 export const CARD_BOARD_BUCKETS: Record<CardChatBoard, readonly BucketId[]> = {
