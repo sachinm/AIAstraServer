@@ -213,10 +213,25 @@ function negated(t: Text, at: number, len: number): boolean {
   return false;
 }
 
+const ASTRO_HOUSE_PREV = new Set(['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'which', 'what']);
+const ASTRO_CONTEXT_WORDS = new Set(['lagna', 'ascendant', 'planet', 'planets', 'lord', 'occupants', 'sign', 'signs', 'nakshatra', 'd1', 'd9', 'd10', 'navamsa', 'dasha', 'saturn', 'jupiter', 'venus', 'mars', 'mercury', 'sun', 'moon', 'rahu', 'ketu']);
+const REAL_ESTATE_WORDS = new Set(['buy', 'buying', 'bought', 'purchase', 'rent', 'mortgage', 'sell', 'selling', 'property', 'land', 'plot', 'flat', 'apartment', 'estate', 'construction', 'renovate', 'renovation', 'home']);
+
+function isAstrologicalHouseHit(t: Text, at: number): boolean {
+  const prev = t.tokens[at - 1] ?? '';
+  if (ASTRO_HOUSE_PREV.has(prev) && !t.tokens.some((w) => REAL_ESTATE_WORDS.has(w))) return true;
+  if ((t.tokens[at + 1] === 'lord' || prev === 'house') && !t.tokens.some((w) => REAL_ESTATE_WORDS.has(w))) return true;
+  if (t.tokens.some((w) => ASTRO_CONTEXT_WORDS.has(w)) && !t.tokens.some((w) => REAL_ESTATE_WORDS.has(w))) return true;
+  return false;
+}
+
 export function scoreBuckets(t: Text): Partial<Record<BucketId, number>> {
   const acc = new Map<BucketId, number>();
   for (const [bucket, words, w] of CUE_WORDS) {
-    for (const p of positions(t, words)) acc.set(bucket, (acc.get(bucket) ?? 0) + (negated(t, p, words.length) ? -w : w));
+    for (const p of positions(t, words)) {
+      if (bucket === 'property_vehicles' && words.length === 1 && words[0] === 'house' && isAstrologicalHouseHit(t, p)) continue;
+      acc.set(bucket, (acc.get(bucket) ?? 0) + (negated(t, p, words.length) ? -w : w));
+    }
   }
   const scores: Partial<Record<BucketId, number>> = {};
   for (const [b, s] of acc) if (s > 0) scores[b] = Math.round(s * 100) / 100;

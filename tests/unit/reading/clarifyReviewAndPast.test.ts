@@ -172,7 +172,7 @@ describe('Direct technical astrology fast-pass vs glossary vs broad AI review', 
     usage: { inputTokens: 250, outputTokens: 60, totalTokens: 310 },
   });
 
-  it('routes personal technical astrology queries to chart_technical, isFastLane, and 0-LLM proceed', async () => {
+  it('routes personal technical astrology queries to chart_technical, isFastLane, and 0-LLM proceed for student/researcher/astrologer/admin while refusing novice', async () => {
     const queries = [
       'What is my dasha right now?',
       'What is my Moon nakshatra?',
@@ -187,7 +187,11 @@ describe('Direct technical astrology fast-pass vs glossary vs broad AI review', 
       expect(cls.bucket, `bucket: ${q}`).toBe('chart_technical');
       const intent = (await runIntake(q, AS_OF, { mode: 'rules' })).intent;
       expect(isFastLane(intent), `isFastLane: ${q}`).toBe(true);
-      const out = await reviewClarify(prisma, store, 'u-tech', q, { asOf: AS_OF });
+
+      const refused = await reviewClarify(prisma, store, 'u-novice', q, { asOf: AS_OF, userRole: 'novice' });
+      expect(refused.action, `novice refused: ${q}`).toBe('declined');
+
+      const out = await reviewClarify(prisma, store, 'u-tech', q, { asOf: AS_OF, userRole: 'student' });
       expect(out.action, `action: ${q}`).toBe('proceed');
       if (out.action === 'proceed') {
         expect(out.reason).toBe('clear_technical_query');
