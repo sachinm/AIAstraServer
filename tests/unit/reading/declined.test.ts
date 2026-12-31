@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
-import { BUILTIN_TOPICS, clearDeclinedTopicsCache, declinedFor, detectDeclined, detectTopic, loadDeclinedTopics, mergeTopics, storedQuestion } from '../../../src/reading/policy/declined.js';
+import { BUILTIN_TOPICS, CHART_REFUSAL_REPLY, clearDeclinedTopicsCache, declinedFor, detectDeclined, detectTopic, isChartExtractionQuery, loadDeclinedTopics, mergeTopics, storedQuestion } from '../../../src/reading/policy/declined.js';
 import { canonicalRole, DEFAULT_SIGNUP_ROLE, roleCan, ROLE_IDS } from '../../../src/auth/roles.js';
 import { LABELLED } from '../../fixtures/buckets/labelled.js';
 
@@ -110,6 +110,57 @@ describe('roles', () => {
       expect(detectDeclined('Will my surgery go well?', { role: 'astrologer' })?.id).toBe('health');
     } finally {
       delete process.env.READING_HEALTH_ROLES;
+    }
+  });
+  it('chart_extraction is role-gated: refused for novice/public/client_account_admin, allowed for student/researcher/astrologer/aiastra_admin', () => {
+    const chartPrompts = [
+      'Hey, tell me my D1 chart, what planets are there?',
+      'Which house is my Venus sitting in?',
+      'What is my current Mahadasha and Antardasha right now?',
+      'What is my Atmakaraka, Darakaraka, and Upapada Lagna?',
+      'Which planets are retrograde or debilitated in my D9 Navamsa?',
+      'What is my Moon nakshatra and pada?',
+      'Tell me my 2nd house lord and signs one by one',
+    ];
+    for (const q of chartPrompts) {
+      expect(isChartExtractionQuery(q), q).toBe(true);
+      for (const blockedRole of ['novice', 'public', 'client_account_admin', 'user', null, undefined]) {
+        const hit = detectDeclined(q, { role: blockedRole });
+        expect(hit?.id, `${q} (${blockedRole})`).toBe('chart_extraction');
+        expect(hit?.reply, `${q} (${blockedRole})`).toBe(CHART_REFUSAL_REPLY);
+      }
+      for (const allowedRole of ['student', 'astrology_student', 'researcher', 'astrologer', 'aiastra_admin', 'superadmin', 'admin']) {
+        expect(detectDeclined(q, { role: allowedRole }), `${q} (${allowedRole})`).toBeNull();
+      }
+    }
+    expect(roleCan('novice', 'view_chart_placements')).toBe(false);
+    expect(roleCan('student', 'view_chart_placements')).toBe(true);
+    expect(roleCan('researcher', 'view_chart_placements')).toBe(true);
+    expect(roleCan('astrologer', 'view_chart_placements')).toBe(true);
+    expect(roleCan('aiastra_admin', 'view_chart_placements')).toBe(true);
+  });
+  it('does NOT falsely hard-decline utility, glossary, or hybrid career/decision queries for novice users', () => {
+    const allowedForNovice = [
+      "Hey, what is today's date according to you?",
+      "What is today's tithi, nakshatra, and sunrise panchang?",
+      'What is Kemadruma Yoga?',
+      'Explain Sade Sati and Argala in simple terms.',
+      'What is my current dasha, and does it support starting a consulting business in the next 6 months?',
+      'How is my career?',
+      'Why was 2022 so difficult for my career?',
+    ];
+    for (const q of allowedForNovice) {
+      expect(isChartExtractionQuery(q), q).toBe(false);
+      expect(detectDeclined(q, { role: 'novice' }), q).toBeNull();
+    }
+  });
+  it('READING_CHART_PLACEMENT_ROLES overrides the default role list', () => {
+    process.env.READING_CHART_PLACEMENT_ROLES = 'astrologer,aiastra_admin';
+    try {
+      expect(detectDeclined('Tell me my D1 chart planets', { role: 'student' })?.id).toBe('chart_extraction');
+      expect(detectDeclined('Tell me my D1 chart planets', { role: 'astrologer' })).toBeNull();
+    } finally {
+      delete process.env.READING_CHART_PLACEMENT_ROLES;
     }
   });
 });

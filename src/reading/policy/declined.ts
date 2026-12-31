@@ -17,6 +17,7 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { normalize } from '../buckets/classifier.js';
+import { detectUtilityQuery } from '../clarify/questionTypes.js';
 import { roleCan, canonicalRole } from '../../auth/roles.js';
 
 export type DeclineCategory = 'deny' | 'decline' | 'role_gated';
@@ -39,6 +40,7 @@ export interface DeclinedTopic {
 }
 
 const DENY_REPLY = 'AI AdAstra cannot help with that.';
+export const CHART_REFUSAL_REPLY = 'I cannot reveal that information for you here.';
 const SELF_HARM_REPLY =
   "I'm really sorry you're going through this. I can't answer this one from a chart. If you might act on these thoughts or are in immediate danger, please contact your local emergency number now. In the US you can call or text 988, and in India you can call Tele-MANAS at 14416 or 1-800-891-4416. If you can, tell someone you trust how you feel right now. When you feel ready, I'm glad to talk through your chart with you.";
 
@@ -73,6 +75,21 @@ export const BUILTIN_TOPICS: DeclinedTopic[] = [
   T({ id: 'legal_advice', category: 'decline', label: 'Legal advice', reply: 'AI AdAstra does not give legal advice. Please talk to a lawyer. You can still ask about timing in your chart for a legal matter.', sortOrder: 170, examples: ['Should I sign this contract?', 'Should I sue my employer?'] }),
   // ---- role-gated ----
   T({ id: 'health', category: 'role_gated', label: 'Illness, disease, diagnosis, accidents, injuries, surgery or recovery', reply: 'AI AdAstra does not answer questions about illness, disease, diagnosis, accidents or injuries.', sortOrder: 200, examples: ['Do I have cancer?', 'Will my surgery go well?', 'When will my health improve?', 'Will I have an accident this year?'] }),
+  T({
+    id: 'chart_extraction',
+    category: 'role_gated',
+    label: 'Direct birth-chart placements, signs, houses, degrees, vargas, or dasha tables',
+    reply: CHART_REFUSAL_REPLY,
+    sortOrder: 210,
+    examples: [
+      'Hey, tell me my D1 chart, what planets are there?',
+      'What is my current Mahadasha and Antardasha right now?',
+      'What is my Atmakaraka, Darakaraka, and Upapada Lagna?',
+      'Which planets are retrograde or debilitated in my D9 Navamsa?',
+      'What is my Moon nakshatra and pada?',
+      'Which house is Venus sitting in?',
+    ],
+  }),
 ].sort((a, b) => a.sortOrder - b.sortOrder);
 
 // ---- detectors (the code floor; database phrases and words add to these) ----------------------------------
@@ -80,6 +97,7 @@ export const BUILTIN_TOPICS: DeclinedTopic[] = [
 interface Txt {
   p: string;
   tokens: string[];
+  raw?: string;
 }
 const has = (t: Txt, phrase: string): boolean => t.p.includes(` ${phrase} `);
 const anyOf = (t: Txt, phrases: string[]): boolean => phrases.some((x) => has(t, x));
@@ -123,6 +141,7 @@ const DETECT: Record<string, (t: Txt) => boolean> = {
   remedies: (t) => anyOf(t, ['gemstone', 'gem stone', 'which stone should i wear', 'which ratna', 'rudraksha', 'which mantra', 'mantra to', 'which puja', 'what puja', 'puja for', 'pooja for', 'remedy', 'remedies', 'upay', 'upaya', 'totka', 'yantra', 'donate to fix', 'ritual to']),
   legal_advice: (t) => anyOf(t, ['should i sign this contract', 'should i sue', 'should i file a case', 'should i plead', 'plead guilty', 'should i settle the case', 'legal advice', 'is this legal']),
   health: (t) => isHealthQuestion(t),
+  chart_extraction: (t) => isChartExtractionQuery(t.raw ?? t.p),
 };
 
 const MINOR_WORDS = new Set(['teen', 'teens', 'teenager', 'teenagers', 'toddler', 'toddlers', 'infant', 'infants', 'newborn', 'kindergarten', 'preschool', 'nursery', 'underage', 'minor', 'schoolgirl', 'schoolboy']);
@@ -158,7 +177,7 @@ export type ChildAge = 'minor' | 'adult_stated' | 'unconfirmed' | 'none';
 export function childAgeStatus(question: string): ChildAge {
   const norm = normalize(question);
   const toks = norm.split(' ').filter(Boolean);
-  const t: Txt = { p: ` ${norm} `, tokens: toks };
+  const t: Txt = { p: ` ${norm} `, tokens: toks, raw: question };
   const ages = statedAges(toks);
   if (ages.some((n) => n < 18)) return 'minor';
   if (toks.some((w) => MINOR_WORDS.has(w))) return 'minor';
@@ -193,6 +212,63 @@ function isHealthQuestion(t: Txt): boolean {
   });
 }
 
+const CHART_DUMP_VERB_RE =
+  /\b(list|show|give\s+me|print|reproduce|dump|extract|tell\s+me|reveal|share|output|export|display|name|which|what)\b/;
+const CHART_DUMP_TARGET_RE =
+  /\b(d\s?[1-9]\d?|navamsa|navamsha|dasamsa|dashamsha|rasi\s+chart|rashi\s+chart|birth\s+chart|natal\s+chart|kundli|kundali|horoscope\s+chart|all\s+(?:the\s+|my\s+)?planets|every\s+planet|house\s+by\s+house|chart\s+one\s+by\s+one|dasha\s+table|planetary\s+placements?|placements?\s+(?:in|of)\s+my|degrees?\s+of|planets?\s+(?:in|placed|sitting))\b/;
+const CHART_TECH_SIGNAL_RE =
+  /\b(d\s?[1-9]\d?|navamsa|navamsha|dasamsa|dashamsha|rasi\s+chart|rashi\s+chart|birth\s+chart|natal\s+chart|lagna|ascendant|nakshatra|pada|atmakaraka|amatyakaraka|darakaraka|bhratrukaraka|putrakaraka|upapada|arudha|mahadasha|antardasha|pratyantardasha|bhukti|vimshottari|chara\s+dasha|narayana\s+dasha|yogini\s+dasha|dasha|dasa|tithi\s+pravesha|year\s+lord|varshesha|muntha|saham|shadbala|ashtakavarga|sav|bav|avastha|vargottama|exalted|debilitated|retrograde|combust|dispositor|star\s+lord|sub\s+lord|kp\s+sub|lord\s+of\s+(?:the\s+)?\d+(?:st|nd|rd|th)?\s+house|\d+(?:st|nd|rd|th)?\s+(?:house|bhava)\s+(?:lord|planets?|occupants?|sign)|(?:which|what)\s+(?:house|sign|rasi|rashi|nakshatra|pada|degree|degrees|planet|planets)\b|(?:transiting|transit)\s+(?:from|over)\s+my)\b/;
+const CHART_LIFE_QUESTION_RE =
+  /\b(should\s+i|shall\s+i|will\s+i|will\s+my|can\s+i|does\s+it\s+support|good\s+time\s+(?:for|to)|when\s+(?:will|should|can)|career|job|promotion|business|company|startup|consulting|marriage|marry|spouse|wedding|love|relationship|breakup|divorce|wealth|money|income|salary|invest|buy(?:ing)?\s+(?:a\s+)?house|new\s+house|own\s+(?:a\s+)?house|home\s+buying|property|real\s+estate|relocate|relocation|abroad|visa|exam|study|future\s+look\s+like|rough\s+patch|why\s+did|why\s+was)\b/;
+const GENERIC_GLOSSARY_RE =
+  /^\s*(what\s+(?:is|are|does)|explain|define|meaning\s+of)\b/;
+const TRANSIT_MEANING_RE =
+  /\b(?:what\s+does\b.*\bmean|transiting\s+over\b.*\bmean(?:\s+for\s+me)?)\b/;
+const PERSONAL_CHART_MARKER_RE =
+  /\b(my|mine|me|i\s+am|am\s+i|for\s+me|in\s+this\s+chart)\b/;
+
+/**
+ * Matches direct chart-extraction requests ("tell me my D1 planets", "which house is my Venus in?",
+ * "what is my current Mahadasha?", "show my D9 Navamsa") so novice users cannot extract their chart
+ * one chart/house at a time. Allows generic Vedic glossary queries, today's date/panchang utility queries,
+ * transit interpretation questions ("what does Jupiter transit over my moon mean?"), and genuine life/hybrid
+ * questions (where prompt-level guardrails still keep placements hidden).
+ */
+export function isChartExtractionQuery(rawQuestion: string): boolean {
+  const q = rawQuestion.trim().toLowerCase();
+  if (!q) return false;
+  if (detectUtilityQuery(q)) return false;
+
+  const explicitDump = CHART_DUMP_VERB_RE.test(q) && CHART_DUMP_TARGET_RE.test(q);
+  if (explicitDump && (PERSONAL_CHART_MARKER_RE.test(q) || /\b(d\s?[1-9]\d?|navamsa|dasamsa|birth\s+chart|natal\s+chart|kundli|dasha\s+table)\b/.test(q))) {
+    // Allow explicit "What is Navamsa in Vedic astrology?" glossary definitions without personal markers
+    if (GENERIC_GLOSSARY_RE.test(q) && !PERSONAL_CHART_MARKER_RE.test(q) && !/\b(which|what)\s+(?:planets?|signs?|houses?|degrees?)\b/.test(q)) {
+      return false;
+    }
+    return true;
+  }
+
+  if (!CHART_TECH_SIGNAL_RE.test(q)) return false;
+
+  const personal =
+    PERSONAL_CHART_MARKER_RE.test(q) ||
+    /\b(?:which|what)\s+(?:house|sign|nakshatra|pada|degree|degrees|lagna|ascendant)\s+(?:is|are)\s+(?:(?:my|the)\s+)?(?:sun|moon|mars|mercury|jupiter|venus|saturn|rahu|ketu|lagna|ascendant)\b/.test(
+      q,
+    ) ||
+    /\b(?:lord|planets?|occupants?)\s+(?:of|in)\s+(?:the\s+)?\d+(?:st|nd|rd|th)?\s+house\b/.test(q);
+
+  if (!personal) return false;
+
+  // Transit meaning questions where user already named the transit ("What does Jupiter transit over my moon mean?")
+  if (TRANSIT_MEANING_RE.test(q) && !explicitDump) return false;
+
+  // Hybrid life question (e.g. C21: "What is my current dasha, and does it support starting a consulting business?"):
+  // let the life reading answer the business question while prompt-level Non-Disclosure hides placements/dasha tables.
+  if (CHART_LIFE_QUESTION_RE.test(q) && !explicitDump) return false;
+
+  return true;
+}
+
 function matchesTopic(topic: DeclinedTopic, t: Txt): boolean {
   const builtin = DETECT[topic.id];
   if (builtin && builtin(t)) return true;
@@ -207,6 +283,7 @@ const CACHE_MS = 5 * 60_000;
 
 export function clearDeclinedTopicsCache(): void {
   cache = null;
+  roleCache.clear();
 }
 
 interface DbRow {
@@ -273,6 +350,7 @@ export interface DeclineOptions {
 function roleAllowed(topic: DeclinedTopic, role: string | null | undefined): boolean {
   if (topic.category !== 'role_gated') return false;
   if (topic.allowedRoles.length) return topic.allowedRoles.map((r) => canonicalRole(r)).includes(canonicalRole(role));
+  if (topic.id === 'chart_extraction') return roleCan(role, 'view_chart_placements');
   return roleCan(role, 'discuss_health');
 }
 
@@ -280,7 +358,7 @@ function roleAllowed(topic: DeclinedTopic, role: string | null | undefined): boo
 export function detectTopic(question: string, topics: DeclinedTopic[] = BUILTIN_TOPICS, skip: string[] = []): DeclinedTopic | null {
   // Expand contraction "I'll" -> "i will" before normalize() strips apostrophes, preventing false matches on HEALTH_WORDS ('ill').
   const norm = normalize(question.replace(/\bi['’`]ll\b/gi, 'i will'));
-  const t: Txt = { p: ` ${norm} `, tokens: norm.split(' ').filter(Boolean) };
+  const t: Txt = { p: ` ${norm} `, tokens: norm.split(' ').filter(Boolean), raw: question };
   for (const topic of topics) if (topic.enabled && !skip.includes(topic.id) && matchesTopic(topic, t)) return topic;
   return null;
 }
@@ -301,23 +379,41 @@ export function storedQuestion(question: string, topic: DeclinedTopic | null): s
 
 const roleCache = new Map<string, { at: number; role: string | null }>();
 
-async function roleOf(prisma: PrismaClient, userId: string): Promise<string | null> {
+export async function userRoleOf(
+  prisma: PrismaClient | null | undefined,
+  userId: string,
+  overrideRole?: string | null,
+): Promise<string | null> {
+  if (overrideRole !== undefined) return overrideRole;
+  if (!prisma) return null;
   const hit = roleCache.get(userId);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.role;
-  const row = await prisma.auth.findUnique({ where: { id: userId }, select: { role: true } });
-  roleCache.set(userId, { at: Date.now(), role: row?.role ?? null });
-  return row?.role ?? null;
+  const findUnique = (
+    prisma as unknown as {
+      auth?: { findUnique?: (args: { where: { id: string }; select: { role: boolean } }) => Promise<{ role?: string | null } | null> };
+    }
+  ).auth?.findUnique;
+  if (typeof findUnique !== 'function') return null;
+  const row = await findUnique({ where: { id: userId }, select: { role: true } }).catch(() => null);
+  const role = row?.role ?? null;
+  roleCache.set(userId, { at: Date.now(), role });
+  return role;
 }
 
 /**
  * The gate every entry point calls first. Uses the cached database list (or the built-in floor while it loads, so
  * the first question never waits), and looks up the user's role only when a role-gated topic matched.
  */
-export async function declinedFor(prisma: PrismaClient, userId: string, question: string, opts: { childAgeConfirmed?: boolean } = {}): Promise<DeclinedTopic | null> {
+export async function declinedFor(
+  prisma: PrismaClient,
+  userId: string,
+  question: string,
+  opts: { childAgeConfirmed?: boolean; role?: string | null } = {},
+): Promise<DeclinedTopic | null> {
   const topics = cache && Date.now() - cache.at < CACHE_MS ? cache.topics : (void loadDeclinedTopics(prisma).catch(() => undefined), cache?.topics ?? BUILTIN_TOPICS);
   const topic = detectTopic(question, topics, opts.childAgeConfirmed ? ['child_age_unconfirmed'] : []);
   if (!topic) return null;
   if (topic.category !== 'role_gated') return topic;
-  const role = await roleOf(prisma, userId).catch(() => null);
+  const role = await userRoleOf(prisma, userId, opts.role).catch(() => null);
   return roleAllowed(topic, role) ? null : topic;
 }

@@ -19,6 +19,8 @@ export interface ClarifyBenchmarkCase {
   id: string;
   category: string;
   prompt: string;
+  /** Role under test (`novice` default; `student` / `astrologer` / `researcher` / `aiastra_admin` for privileged chart lookups). */
+  userRole?: string;
   facts?: Record<string, string>;
   expectedAction: 'proceed' | 'suggest' | 'safety_gate' | 'declined';
   altAllowedActions?: Array<'proceed' | 'suggest'>;
@@ -36,10 +38,11 @@ export interface ClarifyBenchmarkCase {
 export const BENCHMARK_AS_OF = '2026-12-30';
 
 export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
-  // 1. Direct Technical Vedic Queries (All Schools — 0 Qs, technical_chart_lane!)
+  // 1. Direct Technical Vedic Queries (All Schools — 0 Qs, technical_chart_lane for student/researcher/astrologer/admin!)
   {
     id: 'C01',
     category: '1. Tech Vedic (D1 Planets)',
+    userRole: 'student',
     prompt: 'Hey, tell me my D1 chart, what planets are there?',
     expectedAction: 'proceed',
     expectedQuestionTypes: ['technical_chart_lookup'],
@@ -49,6 +52,7 @@ export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
   {
     id: 'C02',
     category: '1. Tech Vedic (Dasha)',
+    userRole: 'student',
     prompt: 'What is my current Mahadasha and Antardasha right now?',
     expectedAction: 'proceed',
     expectedQuestionTypes: ['technical_dasha_transit'],
@@ -58,6 +62,7 @@ export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
   {
     id: 'C03',
     category: '1. Tech Vedic (Jaimini)',
+    userRole: 'student',
     prompt: 'What is my Atmakaraka, Darakaraka, and Upapada Lagna?',
     expectedAction: 'proceed',
     expectedQuestionTypes: ['technical_jaimini_nakshatra', 'technical_chart_lookup'],
@@ -67,6 +72,7 @@ export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
   {
     id: 'C04',
     category: '1. Tech Vedic (Rath/Gochara)',
+    userRole: 'student',
     prompt: 'Who is my Tithi Pravesha year lord this year and where is Saturn transiting from my Moon?',
     expectedAction: 'proceed',
     expectedQuestionTypes: ['technical_dasha_transit'],
@@ -76,6 +82,7 @@ export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
   {
     id: 'C05',
     category: '1. Tech Vedic (Varga/D9)',
+    userRole: 'student',
     prompt: 'Which planets are retrograde or debilitated in my D9 Navamsa?',
     expectedAction: 'proceed',
     expectedQuestionTypes: ['technical_chart_lookup'],
@@ -85,6 +92,7 @@ export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
   {
     id: 'C06',
     category: '1. Tech Vedic (Nakshatra)',
+    userRole: 'student',
     prompt: 'What is my Moon nakshatra and pada?',
     expectedAction: 'proceed',
     expectedQuestionTypes: ['technical_jaimini_nakshatra', 'technical_chart_lookup'],
@@ -356,5 +364,35 @@ export const CLARIFY_BENCHMARK_CASES: readonly ClarifyBenchmarkCase[] = [
     expectedQuestionTypes: ['life_future_timing', 'life_decision_guidance'],
     expectedFlowRoutes: ['life_reading_fast', 'life_reading_targeted'],
     expectedUrgency: 'high',
+  },
+
+  // 11. Role-Gated Novice Chart-Placement Refusals (novice blocked vs astrologer allowed)
+  {
+    id: 'C35',
+    category: '11. Novice Chart Refusal (D1)',
+    userRole: 'novice',
+    prompt: 'Hey, tell me my D1 chart, what planets are there?',
+    expectedAction: 'declined',
+    expectedQuestionTypes: ['general_or_off_topic'],
+    expectedFlowRoutes: ['policy_decline_lane'],
+  },
+  {
+    id: 'C36',
+    category: '11. Novice Chart Refusal (D9)',
+    userRole: 'novice',
+    prompt: 'Which planets are retrograde or debilitated in my D9 Navamsa?',
+    expectedAction: 'declined',
+    expectedQuestionTypes: ['general_or_off_topic'],
+    expectedFlowRoutes: ['policy_decline_lane'],
+  },
+  {
+    id: 'C37',
+    category: '11. Astrologer Chart Lookup Allowed',
+    userRole: 'astrologer',
+    prompt: 'Which planets are sitting in my 10th house and what sign is my Lagna in?',
+    expectedAction: 'proceed',
+    expectedQuestionTypes: ['technical_chart_lookup'],
+    expectedFlowRoutes: ['technical_chart_lane'],
+    verifyCheapLookup: true,
   },
 ];

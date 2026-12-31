@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { extractChartLookupSlice } from '../../../src/reading/chartLookup/extractor.js';
 import { runCheapLookup } from '../../../src/reading/chartLookup/runLookup.js';
-import { runReading } from '../../../src/reading/run.js';
+import { runReading, tailFor } from '../../../src/reading/run.js';
+import { CHART_REFUSAL_REPLY, clearDeclinedTopicsCache } from '../../../src/reading/policy/declined.js';
+import { classifyRules } from '../../../src/reading/buckets/classifier.js';
+import { runIntake } from '../../../src/reading/nodes/intake.js';
 import { setBedrockClientForTests } from '../../../src/reading/llm/bedrock.js';
 import { loadG1Dossier, loadG1Transits } from '../../helpers/readingFixtures.js';
 import type { DigestView } from '../../../src/reading/digest/types.js';
@@ -70,7 +73,69 @@ describe('Clarify v2 — Dedicated Cheap Technical Chart & Utility Flows (Zero O
     expect(deltas.join('')).toContain('2026-12-30');
   });
 
-  it('dispatches technical_chart_lane in runReading() via cheap lookup WITHOUT invoking Oracle or dossier specialists', async () => {
+  it('blocks technical_chart_lane for novice role ($0.00, 0 LLM calls) returning CHART_REFUSAL_REPLY, while permitting student/researcher/astrologer/admin', async () => {
+    clearDeclinedTopicsCache();
+    const send = vi.fn();
+    setBedrockClientForTests({ send });
+
+    const blockedRes = await runCheapLookup({
+      mode: 'technical_chart_lane',
+      question: 'Tell me my D1 chart planets',
+      userId: 'u-novice',
+      kundliId: 'k-g1',
+      asOf: '2026-12-30',
+      slices: ['d1_planets', 'd1_houses'],
+      dossier: loadG1Dossier(),
+      transits: loadG1Transits(),
+      userRole: 'novice',
+    });
+    expect(blockedRes.answerText).toBe(CHART_REFUSAL_REPLY);
+    expect(blockedRes.model).toBe('policy:chart_refusal');
+    expect(blockedRes.usage).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+
+    const dossier = loadG1Dossier();
+    const transits = loadG1Transits();
+    const prismaNovice = {
+      auth: { findUnique: async () => ({ role: 'novice' }) },
+      systemPrompt: { findMany: async () => [], findFirst: async () => null },
+      agentRun: { create: async () => ({ id: 'ar-refused' }) },
+    } as unknown as PrismaClient;
+
+    const refusedReading = await runReading(prismaNovice, 'u-novice', 'Hey, tell me my D1 chart, what planets are there?', {
+      asOf: '2026-12-30',
+      flow: 'oracle',
+      dataLoader: async () => ({
+        source: 'fixture',
+        kundliId: 'k-g1',
+        dossier,
+        dossierHash: 'h1',
+        factsVersion: 1,
+        transits,
+        transitSnapshotId: 't1',
+        staleDossier: false,
+        timings: { dossierMs: 1, transitsMs: 1, dossierCache: 'hit', transitsCache: 'hit' },
+        notes: [],
+      }),
+    });
+    expect(refusedReading.answerText).toBe(CHART_REFUSAL_REPLY);
+    expect(refusedReading.record.flow).toBe('safety');
+    expect(refusedReading.record.costUsd).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+
+    // tailFor() fail-closed default vs privileged
+    const { intent } = await runIntake('Should I start a business in 6 months?', '2026-12-30', { mode: 'rules' });
+    intent.classification = classifyRules('Should I start a business in 6 months?', '2026-12-30');
+    const noviceTail = tailFor(intent, 'Should I start a business?', '2026-12-30', false, null, { allowChartPlacements: false });
+    expect(noviceTail).toContain('CHART NON-DISCLOSURE RULE (STRICTLY ENFORCED FOR ROLE=NOVICE)');
+    expect(noviceTail).not.toContain('PRIVILEGED CHART ACCESS VERIFIED');
+    const studentTail = tailFor(intent, 'Should I start a business?', '2026-12-30', false, null, { allowChartPlacements: true });
+    expect(studentTail).toContain('PRIVILEGED CHART ACCESS VERIFIED');
+    expect(studentTail).not.toContain('CHART NON-DISCLOSURE RULE');
+  });
+
+  it('dispatches technical_chart_lane in runReading() for privileged roles via cheap lookup WITHOUT invoking Oracle or dossier specialists', async () => {
+    clearDeclinedTopicsCache();
     const send = vi.fn().mockResolvedValueOnce({
       output: {
         message: {
@@ -86,6 +151,7 @@ describe('Clarify v2 — Dedicated Cheap Technical Chart & Utility Flows (Zero O
     const dossier = loadG1Dossier();
     const transits = loadG1Transits();
     const prisma = {
+      auth: { findUnique: async () => ({ role: 'student' }) },
       systemPrompt: { findMany: async () => [], findFirst: async () => null },
       agentRun: { create: async () => ({ id: 'ar-lookup' }) },
     } as unknown as PrismaClient;

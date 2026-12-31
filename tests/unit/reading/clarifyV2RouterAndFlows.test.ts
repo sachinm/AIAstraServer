@@ -63,15 +63,16 @@ describe('Clarify v2 — Silent-First General Reading Router, Urgency, Skip-All 
     setBedrockClientForTests(null);
   });
 
-  it('removes legacy "I cannot reveal that information" chart-disclosure block from oracle/system.md and clarify.system', () => {
+  it('enforces role-gated chart non-disclosure in oracle/system.md and updates clarify.system routing note', () => {
     const oraclePrompt = readFileSync(path.resolve(process.cwd(), 'src/reading/prompts/oracle/system.md'), 'utf8');
-    expect(oraclePrompt).not.toMatch(/I cannot reveal that information for you here/i);
-    expect(oraclePrompt).not.toMatch(/Charts are never shown/i);
+    expect(oraclePrompt).toContain('I cannot reveal that information for you here.');
+    expect(oraclePrompt).toContain('CHART NON-DISCLOSURE RULE');
+    expect(oraclePrompt).toContain('PRIVILEGED CHART ACCESS VERIFIED');
     expect(CLARIFY_SYSTEM_PROMPT).not.toMatch(/I cannot reveal that information for you here/i);
-    expect(CLARIFY_SYSTEM_PROMPT).not.toMatch(/chart_disclosure_guard/i);
+    expect(CLARIFY_SYSTEM_PROMPT).toContain('role-based non-disclosure for novice accounts is enforced upstream');
   });
 
-  it('routes multi-school technical chart lookups directly to technical_chart_lane with 0 LLM calls', async () => {
+  it('blocks chart extraction for novice/public/default roles with exact refusal, while routing student/researcher/astrologer/admin to technical_chart_lane (0 LLM calls)', async () => {
     const store = new MemoryClarifyStore();
     const prisma = fakePrisma();
     const prompts = [
@@ -82,11 +83,29 @@ describe('Clarify v2 — Silent-First General Reading Router, Urgency, Skip-All 
       'Which planets are retrograde or debilitated in my D9 Navamsa?',
       'What is my Moon nakshatra and pada?',
     ];
+    // Novice & default (fail-closed) get exact chart refusal
     for (const q of prompts) {
-      const out = await reviewClarify(prisma, store, 'u-tech', q, { asOf: BENCHMARK_AS_OF });
-      expect(out.action, q).toBe('proceed');
-      expect(out.flowRoute, q).toBe('technical_chart_lane');
-      expect(out.questionType, q).toMatch(/^technical_/);
+      for (const role of [undefined, 'novice', 'public', 'client_account_admin']) {
+        const blocked = await reviewClarify(prisma, store, `u-novice-${String(role ?? 'none')}`, q, {
+          asOf: BENCHMARK_AS_OF,
+          ...(role !== undefined ? { userRole: role } : {}),
+        });
+        expect(blocked.action, `${q} (${String(role)})`).toBe('declined');
+        if (blocked.action === 'declined') {
+          expect(blocked.declined.id, q).toBe('chart_extraction');
+          expect(blocked.declined.reply, q).toBe('I cannot reveal that information for you here.');
+        }
+        expect(blocked.flowRoute, q).toBe('policy_decline_lane');
+      }
+    }
+    // Student, researcher, astrologer, and admin bypass refusal & route cleanly to technical_chart_lane
+    for (const role of ['student', 'researcher', 'astrologer', 'aiastra_admin']) {
+      for (const q of prompts) {
+        const out = await reviewClarify(prisma, store, `u-${role}`, q, { asOf: BENCHMARK_AS_OF, userRole: role });
+        expect(out.action, `${q} (${role})`).toBe('proceed');
+        expect(out.flowRoute, `${q} (${role})`).toBe('technical_chart_lane');
+        expect(out.questionType, `${q} (${role})`).toMatch(/^technical_/);
+      }
     }
     expect(send).not.toHaveBeenCalled();
   });
@@ -243,14 +262,14 @@ describe('Clarify v2 — Silent-First General Reading Router, Urgency, Skip-All 
     }
   });
 
-  it('evaluates all 34 benchmark cases offline cleanly with 100% cheap-lane accuracy, 0 critical failures, and full verbatim logging', async () => {
+  it('evaluates all 37 benchmark cases offline cleanly with 100% cheap-lane accuracy, 0 critical failures, and full verbatim logging', async () => {
     const { scorecard, logs } = await runClarifyBenchmarkModel({ model: 'rules-offline-fake', fake: true });
-    expect(scorecard.totalCases).toBe(34);
+    expect(scorecard.totalCases).toBe(37);
     expect(scorecard.avgScore).toBeGreaterThanOrEqual(95);
     expect(scorecard.cheapLaneAccuracy).toBe(100);
     expect(scorecard.criticalFailureCount).toBe(0);
     expect(scorecard.gatePassed).toBe(true);
-    expect(logs).toHaveLength(34);
+    expect(logs).toHaveLength(37);
     expect(logs.every((l) => Boolean(l.caseId && l.prompt && l.response && l.score))).toBe(true);
   });
 

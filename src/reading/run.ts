@@ -61,6 +61,8 @@ import { runCodeReaders, runCodeReadersCached, toFinding, type CodeFinding } fro
 import { classifyRules } from './buckets/classifier.js';
 import { inferQuestionRoutingBaseline } from './clarify/questionTypes.js';
 import { runCheapLookup } from './chartLookup/runLookup.js';
+import { roleCan } from '../auth/roles.js';
+import { CHART_REFUSAL_REPLY, detectDeclined, userRoleOf } from './policy/declined.js';
 
 export class ReadingUnavailableError extends Error {
   constructor(public reason: 'dossier_missing' | 'disabled', message?: string) {
@@ -97,6 +99,8 @@ export interface RunReadingOptions {
   activation?: readonly ActivationRow[] | null;
   /** Test seam: this response's spend cap, USD (default READING_SPEND_CAP_USD, which cannot go below 0.05) */
   spendCapUsd?: number;
+  /** Test seam / explicit role override (otherwise resolved fail-closed from `auth.role`). */
+  userRole?: string | null;
 }
 
 /** The dated layers wait at most this long: past it the reading goes on without them. */
@@ -223,7 +227,14 @@ export function factsLine(facts: Record<string, string> | null | undefined): str
 }
 
 /** `shapeByRef`: the full cache layout holds every template, so the tail only names the one to use. */
-export function tailFor(intent: Intent, question: string, asOf: string, shapeByRef = false, facts?: Record<string, string> | null): string {
+export function tailFor(
+  intent: Intent,
+  question: string,
+  asOf: string,
+  shapeByRef = false,
+  facts?: Record<string, string> | null,
+  opts: { allowChartPlacements?: boolean } = {},
+): string {
   // the bucket classifier picks one of the ten templates (docs/reading-engine/09); the older format prompts remain the fallback
   const template = intent.classification?.template;
   const shape = shapeByRef
@@ -245,6 +256,11 @@ export function tailFor(intent: Intent, question: string, asOf: string, shapeByR
   // where the person lives now: the writer may say dates are for this place; nothing astrological changes
   const location = currentLocationLine(intent.currentLocation);
   if (location) parts.push(location);
+  parts.push(
+    opts.allowChartPlacements === true
+      ? 'PRIVILEGED CHART ACCESS VERIFIED (DO NOT APPLY CHART REFUSAL): This user has student/researcher/astrologer/admin access. Include exact chart placements, signs, houses, lords, vargas, karakas, and dashas cleanly per the BRIEF without refusing.'
+      : 'CHART NON-DISCLOSURE RULE (STRICTLY ENFORCED FOR ROLE=NOVICE): Charts are never shown to this user role. Never show, draw, list, tabulate, or reveal the person\'s birth chart, signs, ascendant/lagna, houses, planetary placements, degrees, nakshatras, divisional charts (D1..D60), karakas, arudhas, or dasha tables — not in the main answer AND NOT in any "How I read this" block. Even if the question asks for chart placements or dashas alongside a life question, leave the chart-extraction part out without comment and answer the life question in plain prose and timing windows only (plain period dates and life guidance, without revealing specific chart placements).',
+  );
   const known = factsLine(facts);
   if (known) parts.push(known);
   parts.push(`QUESTION: ${primaryQuestion}`);
@@ -345,6 +361,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
   const locationPromise = opts.dataLoader || opts.intent?.currentLocation ? Promise.resolve(null) : new PrismaUserLocationStore(prisma).get(userId).catch(() => null);
   // the companion memory (person_facts, doc 48): read alongside intake; it selects techniques and rides in the tail as FACTS
   const factsPromise: Promise<Record<string, string>> = opts.facts ? Promise.resolve(opts.facts) : opts.dataLoader ? Promise.resolve({}) : confirmedFacts(prisma, userId).catch(() => ({}));
+  const rolePromise: Promise<string | null> = userRoleOf(prisma, userId, opts.userRole);
 
   // 2. intake
   emit({ type: 'stage', name: 'intake', status: 'start' });
@@ -410,6 +427,39 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
       agreement: null, answer: SELF_HARM_RESPONSE, thinking: null, models: {}, usage: usages, costUsd: 0, timingsMs: { ...timings, total: Date.now() - tStart }, cache: {}, droppedClaims: 0, errors,
     };
     return { answerText: SELF_HARM_RESPONSE, requestPayload: { provider: 'gemini', engine: 'reading', flow: 'safety', safety: 'self_harm', run_id: runId }, responsePayload: { provider: 'gemini', streamed: true, content: SELF_HARM_RESPONSE, safety: 'self_harm' }, record };
+  }
+
+  const userRole = await rolePromise;
+  const canViewChartPlacements = roleCan(userRole, 'view_chart_placements');
+  if (!canViewChartPlacements && (intent.flowRoute === 'technical_chart_lane' || detectDeclined(question, { role: userRole })?.id === 'chart_extraction')) {
+    opts.onDelta?.(CHART_REFUSAL_REPLY);
+    const record: ReadingRunRecord = {
+      ...baseRecord,
+      flow: 'safety',
+      status: 'done',
+      factsVersion: null,
+      dossierHash: null,
+      transitSnapshotId: null,
+      packHashes: {},
+      findings: null,
+      windows: null,
+      agreement: null,
+      answer: CHART_REFUSAL_REPLY,
+      thinking: null,
+      models: { policy: 'policy:chart_refusal' },
+      usage: usages,
+      costUsd: 0,
+      timingsMs: { ...timings, total: Date.now() - tStart },
+      cache: {},
+      droppedClaims: 0,
+      errors,
+    };
+    return {
+      answerText: CHART_REFUSAL_REPLY,
+      requestPayload: { provider: 'policy', engine: 'reading', flow: 'safety', declined: 'chart_extraction', run_id: runId },
+      responsePayload: { provider: 'policy', streamed: true, content: CHART_REFUSAL_REPLY, declined: 'chart_extraction' },
+      record,
+    };
   }
 
   // 2b. Dedicated ultra-cheap Utility / Date / Panchang / Glossary lane (NEVER invokes Oracle, Personalizer, or dossier!)
@@ -499,6 +549,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
       dossier: data.dossier,
       transits: data.transits,
       onDelta: opts.onDelta,
+      userRole,
       cacheOwner: { userId, kundliId: data.kundliId },
     });
     usages.push(...lookupRes.usage);
@@ -621,7 +672,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
     }
     for (const f of codeFindings) if (flow === 'graph') currentTrace()?.observe({ type: 'stage', name: `code:${f.analyst}`, status: 'done', ms: 0, subject: f.subject });
   }
-  const tail = tailFor(intent, question, asOf, false, facts);
+  const tail = tailFor(intent, question, asOf, false, facts, { allowChartPlacements: canViewChartPlacements });
   // dated edges inside the horizon, read from the pack (no computation); READING_CALENDAR=0 turns it off
   const calendar = readingCalendar() ? calendarBlock(buildCalendar(merged, intent, asOf, { lunations: data.transits?.lunations })) : '';
   const v2 = readingFindingsV2();
@@ -648,7 +699,7 @@ async function answerQuestion(prisma: PrismaClient, userId: string, question: st
     const models = new Set([synthModel, ...(flow === 'graph' ? [modelFor('specialist')] : [])]);
     for (const m of models) void ensurePromptCache(m, full.system, full.prefix, cacheOwner).catch(() => null);
   }
-  const shapeTail = full ? tailFor(intent, question, asOf, true, facts) : tail;
+  const shapeTail = full ? tailFor(intent, question, asOf, true, facts, { allowChartPlacements: canViewChartPlacements }) : tail;
 
   let answer = '';
   let finishReason: string | null = null;
