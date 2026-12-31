@@ -291,6 +291,7 @@ export async function runClarifyBenchmarkModel(opts: {
       const out = await reviewClarify(prisma, store, `bench-${label}-${bc.id}`, bc.prompt, {
         asOf,
         mode: 'when_missing',
+        userRole: bc.userRole ?? 'novice',
         locationStore: { get: async () => ({ status: 'none' }), save: async () => true },
       });
 
@@ -307,6 +308,7 @@ export async function runClarifyBenchmarkModel(opts: {
             slices: slicesForCase(bc),
             dossier: fixture.dossier,
             transits: fixture.transits,
+            userRole: bc.userRole ?? 'student',
             modelOverride: lookupModelToUse,
           });
           lookupAnswer = lres.answerText;
@@ -374,6 +376,7 @@ export async function probeClarifyPrompt(opts: {
   facts?: Record<string, string>;
   asOf?: string;
   runLookup?: boolean;
+  userRole?: string;
 }): Promise<{
   model: string;
   asOf: string;
@@ -401,9 +404,11 @@ export async function probeClarifyPrompt(opts: {
   const prisma = makeBenchPrisma(opts.facts ?? {});
 
   try {
+    const effectiveRole = opts.userRole ?? 'student';
     const response = await reviewClarify(prisma, store, `probe-${randomUUID()}`, opts.prompt, {
       asOf,
       mode: 'when_missing',
+      userRole: effectiveRole,
       locationStore: { get: async () => ({ status: 'none' }), save: async () => true },
     });
     const estCostUsd = totalCostUsd(response.usage);
@@ -433,6 +438,7 @@ export async function probeClarifyPrompt(opts: {
         slices,
         dossier: fixture.dossier,
         transits: fixture.transits,
+        userRole: effectiveRole,
         modelOverride: opts.model,
       });
       lookupResponseText = lres.answerText;

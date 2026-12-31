@@ -64,7 +64,8 @@ import { detectUrgency, isSkipAllReply } from './urgency.js';
 import { clarifyModelConfig } from '../llm/bedrock.js';
 import type { ClarifyStore } from './store.js';
 import { guidanceFor } from '../coach/content.js';
-import { declinedFor, loadDeclinedTopics, type DeclinedTopic } from '../policy/declined.js';
+import { BUILTIN_TOPICS, declinedFor, loadDeclinedTopics, userRoleOf, type DeclinedTopic } from '../policy/declined.js';
+import { roleCan } from '../../auth/roles.js';
 import { loadAgentPrompts } from '../prompts/registry.js';
 import { inferRealWant } from './realWant.js';
 import { confirmedFacts } from '../../profile/facts.js';
@@ -222,13 +223,13 @@ export async function beginClarify(
   store: ClarifyStore,
   userId: string,
   question: string,
-  opts: { asOf?: string; mode?: ClarifyMode; seed?: ClarifySeed } & ClarifyLocationOptions = {},
+  opts: { asOf?: string; mode?: ClarifyMode; seed?: ClarifySeed; userRole?: string | null } & ClarifyLocationOptions = {},
 ): Promise<ClarifyStepResult> {
   const t0 = Date.now();
   const asOf = opts.asOf ?? new Date().toISOString().slice(0, 10);
   const mode = opts.mode ?? clarifyMode();
   // the gate runs before the classifier, the data load and any model
-  const declined = await declinedFor(prisma, userId, question);
+  const declined = await declinedFor(prisma, userId, question, { role: opts.userRole });
   // a question about the person's own child with no stated age: confirm 18+ first (file 18), unless clarifying is off
   const needsChildAge = declined?.id === 'child_age_unconfirmed' && mode !== 'never';
   if (declined && !needsChildAge) return { runId: '', state: startClarify('', asOf, classifyRules('', asOf), { mode: 'never', threshold: 1 }), event: null, usage: [], ms: Date.now() - t0, declined };
@@ -804,16 +805,22 @@ export async function reviewClarify(
   store: ClarifyStore,
   userId: string,
   question: string,
-  opts: { asOf?: string; mode?: ClarifyMode; source?: QuestionSource } & ClarifyLocationOptions = {},
+  opts: { asOf?: string; mode?: ClarifyMode; source?: QuestionSource; userRole?: string | null } & ClarifyLocationOptions = {},
 ): Promise<ClarifyReviewOutcome> {
   const t0 = Date.now();
   const q = question.trim();
   const asOf = opts.asOf ?? new Date().toISOString().slice(0, 10);
   const mode = opts.mode ?? clarifyMode();
   const source: QuestionSource = opts.source ?? 'general_chat';
+  const effectiveRole = await userRoleOf(prisma, userId, opts.userRole);
+  const canViewCharts = roleCan(effectiveRole, 'view_chart_placements');
+  const chartExtractionTopic = async (): Promise<DeclinedTopic> => {
+    const topics = await loadDeclinedTopics(prisma).catch(() => BUILTIN_TOPICS);
+    return topics.find((t) => t.id === 'chart_extraction') ?? BUILTIN_TOPICS.find((t) => t.id === 'chart_extraction')!;
+  };
 
   // 0. Declined topics & minors safety gate (non-dismissible)
-  const declined = await declinedFor(prisma, userId, q);
+  const declined = await declinedFor(prisma, userId, q, { role: effectiveRole });
   if (declined && declined.id !== 'child_age_unconfirmed') {
     return {
       action: 'declined',
@@ -829,6 +836,18 @@ export async function reviewClarify(
   const threshold = classifierThreshold();
   const timeDir = timeDirectionOf(cls.slots.horizon, asOf, q);
   const baseline = inferQuestionRoutingBaseline(q, cls, timeDir);
+
+  if (baseline.flowRoute === 'technical_chart_lane' && !canViewCharts) {
+    return {
+      action: 'declined',
+      runId: '',
+      declined: await chartExtractionTopic(),
+      questionType: 'general_or_off_topic',
+      flowRoute: 'policy_decline_lane',
+      usage: [],
+      ms: Date.now() - t0,
+    };
+  }
 
   if (declined?.id === 'child_age_unconfirmed') {
     const state = startClarify(q, asOf, cls, { mode: 'when_missing', threshold, needsChildAge: true });
@@ -1198,6 +1217,18 @@ export async function reviewClarify(
       };
     },
   );
+
+  if (result.flowRoute === 'technical_chart_lane' && !canViewCharts) {
+    return {
+      action: 'declined',
+      runId: '',
+      declined: await chartExtractionTopic(),
+      questionType: 'general_or_off_topic',
+      flowRoute: 'policy_decline_lane',
+      usage,
+      ms: Date.now() - t0,
+    };
+  }
 
   if (result.action === 'suggest') {
     return {

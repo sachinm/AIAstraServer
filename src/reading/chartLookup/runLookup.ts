@@ -7,11 +7,13 @@
  * accurate response via `READING_MODEL_CHART_LOOKUP` (`gemini:*` or `bedrock:*`).
  */
 import type { PrismaClient } from '@prisma/client';
+import { roleCan } from '../../auth/roles.js';
 import { withAgentRun } from '../../agents/registry.js';
 import { callBedrockText, chartLookupModelConfig } from '../llm/bedrock.js';
 import { streamGemini } from '../llm/gemini.js';
 import type { CacheOwner } from '../llm/promptCache.js';
 import { scrubEngineNames } from '../oracle/flow.js';
+import { CHART_REFUSAL_REPLY, userRoleOf } from '../policy/declined.js';
 import { getAgentPrompt } from '../prompts/registry.js';
 import type { Usage } from '../types.js';
 import { extractChartLookupSlice, type ChartLookupExtractionInput } from './extractor.js';
@@ -24,6 +26,8 @@ export interface CheapLookupArgs extends ChartLookupExtractionInput {
   prisma?: PrismaClient | null;
   cacheOwner?: CacheOwner;
   onDelta?: (delta: string) => void;
+  /** Optional explicit user role (tests / benchmark); otherwise resolved fail-closed from `auth.role`. */
+  userRole?: string | null;
   /** Test seam / benchmark override for model string (e.g. `gemini:gemini-2.5-flash-lite` or `bedrock:...`). */
   modelOverride?: string;
 }
@@ -44,6 +48,23 @@ export async function runCheapLookup(args: CheapLookupArgs): Promise<CheapLookup
   const agentId = isUtility ? 'reading.utility_responder' : 'reading.chart_lookup';
   const techniqueId = isUtility ? 'general.utility_lookup' : 'general.chart_lookup';
   const nodeName = isUtility ? 'utility_responder' : 'chart_lookup';
+
+  // Fail closed for unprivileged roles (novice / public / client_account_admin) attempting chart extraction
+  if (!isUtility) {
+    const role = await userRoleOf(args.prisma ?? null, args.userId, args.userRole);
+    if (!roleCan(role, 'view_chart_placements')) {
+      args.onDelta?.(CHART_REFUSAL_REPLY);
+      return {
+        answerText: CHART_REFUSAL_REPLY,
+        usage: [],
+        model: 'policy:chart_refusal',
+        ttftMs: 1,
+        ms: Date.now() - t0,
+        slicesIncluded: [],
+        missingSlices: [],
+      };
+    }
+  }
 
   // Pure server-clock shortcut for pure "what is today's date?" utility queries ($0.00, <1ms)
   const onlyDate =

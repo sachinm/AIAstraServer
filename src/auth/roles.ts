@@ -32,17 +32,29 @@ export function canonicalRole(raw: string | null | undefined): RoleId {
   return LEGACY_ROLE_MAP[r] ?? DEFAULT_SIGNUP_ROLE;
 }
 
-export type Capability = 'discuss_health';
+export type Capability = 'discuss_health' | 'view_chart_placements';
 
 /**
- * Which roles may do what. `discuss_health` opens questions about illness, disease, diagnosis, accidents, injuries,
- * surgery and recovery (src/reading/policy/declined.ts). Override with READING_HEALTH_ROLES (comma-separated).
+ * Which roles may do what:
+ * - `discuss_health` opens questions about illness, disease, diagnosis, accidents, injuries, surgery and recovery
+ *   (src/reading/policy/declined.ts). Override with READING_HEALTH_ROLES (comma-separated).
+ * - `view_chart_placements` opens direct chart/placement/sign/house/varga/dasha lookup queries and prompt-level
+ *   placement disclosure (for student, researcher, astrologer, aiastra_admin). Novice, public and client_account_admin
+ *   roles are refused piecemeal chart extraction (`"I cannot reveal that information for you here."`). Override with
+ *   READING_CHART_PLACEMENT_ROLES (comma-separated).
  * Death, lifespan and the other declined topics are closed for every role.
  */
 export function rolesWith(cap: Capability): RoleId[] {
   if (cap === 'discuss_health') {
     const raw = process.env.READING_HEALTH_ROLES?.trim();
     const list = raw ? raw.split(',').map((x) => canonicalRole(x)) : (['astrologer', 'researcher', 'aiastra_admin'] as RoleId[]);
+    return [...new Set(list)];
+  }
+  if (cap === 'view_chart_placements') {
+    const raw = process.env.READING_CHART_PLACEMENT_ROLES?.trim();
+    const list = raw
+      ? raw.split(',').map((x) => canonicalRole(x))
+      : (['student', 'astrologer', 'researcher', 'aiastra_admin'] as RoleId[]);
     return [...new Set(list)];
   }
   return [];
