@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BUILTIN_CHART_TYPES, type ChartDataType, type ChartTypeRow } from '../../src/reading/chartData/catalog.js';
+import { BUILTIN_CHART_TYPES, CHART_TYPE_BY_ID, mergeChartTypes, type ChartDataType, type ChartTypeRow } from '../../src/reading/chartData/catalog.js';
 import { scheduleChartCatalogSyncOnStart, syncChartCatalog, type ChartCatalogRepo } from '../../src/services/chartCatalogSync.js';
 import type { RadhaCatalog } from '../../src/lib/astroKundliClient.js';
 
@@ -145,6 +145,93 @@ describe('syncChartCatalog (S-1)', () => {
       })
     ).rejects.toThrow('HTTP 503');
     expect(repo.writes).toEqual([]);
+  });
+
+  it('syncs all 4 varga.d2.* variants from Radha d2 entry to served: true, calc_version: 5 idempotently with unique attributes and ascending sortOrder', async () => {
+    const d2VariantIds = ['varga.d2.kashinath', 'varga.d2.kp', 'varga.d2.parashara_kp', 'varga.d2.kashinath_kp'] as const;
+
+    // Legacy varga.d2 remains untouched in the built-in floor
+    expect(CHART_TYPE_BY_ID.get('varga.d2')).toMatchObject({
+      radhaType: 'd2',
+      tier: 'registration',
+      served: true,
+      calcVersion: 'legacy',
+      legacyColumn: 'd2',
+      sortOrder: 101,
+    });
+
+    // Built-in floor has all 4 variants unserved with ascending sortOrder (130..133) and unique attributes
+    const variants = d2VariantIds.map((id) => CHART_TYPE_BY_ID.get(id)!);
+    expect(variants.map((t) => t.sortOrder)).toEqual([130, 131, 132, 133]);
+    for (const t of variants) {
+      expect(t).toMatchObject({
+        family: 'varga',
+        radhaType: 'd2',
+        changeClass: 'natal',
+        tier: 'registration',
+        variantKind: 'natal',
+        served: false,
+        calcVersion: null,
+      });
+      expect(t.attributes).toBeDefined();
+      expect(Object.keys(t.attributes!).sort()).toEqual(['ayanamsa', 'chart_method', 'method_name', 'purpose', 'tradition']);
+    }
+    const purposes = new Set(variants.map((t) => t.attributes!.purpose));
+    const combos = new Set(variants.map((t) => `${t.attributes!.ayanamsa}:${t.attributes!.chart_method}`));
+    expect(purposes.size).toBe(4);
+    expect(combos.size).toBe(4);
+
+    // Sync from Radha's single 'd2' entry (calc_version '5')
+    const repo = memCatalogRepo();
+    const fetchCatalog = catalogOf([{ type: 'd2', calc_version: '5' }]);
+    const first = await syncChartCatalog({ repo, fetchCatalog });
+
+    expect(first.unknownRadhaTypes).toEqual([]);
+    expect([...first.served].sort()).toEqual(['varga.d2', ...d2VariantIds].sort());
+    for (const id of ['varga.d2', ...d2VariantIds]) {
+      expect(repo.rows.get(id)).toMatchObject({
+        radha_type: 'd2',
+        tier: 'registration',
+        served: true,
+        calc_version: '5',
+      });
+    }
+
+    // Idempotent second run writes nothing
+    repo.writes.length = 0;
+    const second = await syncChartCatalog({ repo, fetchCatalog });
+    expect(repo.writes).toEqual([]);
+    expect(second.inserted).toBe(0);
+    expect(second.updated).toBe(0);
+
+    // mergeChartTypes preserves fixedParams and attributes across DB overrides
+    const merged = mergeChartTypes([...repo.rows.values()]);
+    const mergedD2 = d2VariantIds.map((id) => merged.find((t) => t.id === id)!);
+    expect(mergedD2.map((t) => t.sortOrder)).toEqual([130, 131, 132, 133]);
+    expect(mergedD2[0]).toMatchObject({
+      served: true,
+      calcVersion: '5',
+      fixedParams: { chart_method: 5, ayanamsa: 'LAHIRI' },
+      attributes: expect.objectContaining({ method_name: 'kashinatha_hora', ayanamsa: 'LAHIRI', chart_method: 5 }),
+    });
+    expect(mergedD2[1]).toMatchObject({
+      served: true,
+      calcVersion: '5',
+      fixedParams: { chart_method: 1, ayanamsa: 'KP' },
+      attributes: expect.objectContaining({ method_name: 'uma_shambu_pvr', ayanamsa: 'KP', chart_method: 1 }),
+    });
+    expect(mergedD2[2]).toMatchObject({
+      served: true,
+      calcVersion: '5',
+      fixedParams: { chart_method: 2, ayanamsa: 'KP' },
+      attributes: expect.objectContaining({ method_name: 'traditional_parashara', ayanamsa: 'KP', chart_method: 2 }),
+    });
+    expect(mergedD2[3]).toMatchObject({
+      served: true,
+      calcVersion: '5',
+      fixedParams: { chart_method: 5, ayanamsa: 'KP' },
+      attributes: expect.objectContaining({ method_name: 'kashinatha_hora', ayanamsa: 'KP', chart_method: 5 }),
+    });
   });
 });
 
