@@ -31,7 +31,7 @@ import { RETRY_DELAYS_MS } from '../reading/pipeline/retry.js';
 import { queueLog, queueLogError } from '../lib/queueLogger.js';
 import { chartDataDeps } from '../reading/chartData/tool.js';
 import { loadRegistrationPlan, type RegistrationPlan } from '../reading/chartData/registration.js';
-import { CURRENT_VARIANT, resetStuckFetching } from '../reading/chartData/store.js';
+import { CURRENT_VARIANT, resetStuckFetching, resolveItemAyanamsa } from '../reading/chartData/store.js';
 import { readingBuildFactsEnabled } from '../reading/config.js';
 import { buildFactsForKundli } from '../reading/data/factsBuilder.js';
 import { recomputePipeline } from '../reading/pipeline/status.js';
@@ -409,12 +409,16 @@ export async function runKundliSync(deps: WorkerDeps, kundliId: string, startedA
   }
 }
 
-/** The (data_type, variant, calc_version) rows a complete registration set has: natal '' rows and annual 'current' pointers. */
-export function sweepWantList(plan: Pick<RegistrationPlan, 'requested'>): { ids: string[]; variants: string[]; versions: (string | null)[] } {
+/** The (data_type, variant, calc_version, ayanamsa) rows a complete registration set has: natal '' rows and annual 'current' pointers. */
+export function sweepWantList(
+  plan: Pick<RegistrationPlan, 'requested'>,
+  defaultAyanamsa = 'LAHIRI'
+): { ids: string[]; variants: string[]; versions: (string | null)[]; ayanamsas: string[] } {
   return {
     ids: plan.requested.map((t) => t.id),
     variants: plan.requested.map((t) => (t.variantKind === 'year' ? CURRENT_VARIANT : '')),
     versions: plan.requested.map((t) => t.calcVersion ?? null),
+    ayanamsas: plan.requested.map((t) => resolveItemAyanamsa(t, defaultAyanamsa)),
   };
 }
 
@@ -426,7 +430,7 @@ export function sweepWantList(plan: Pick<RegistrationPlan, 'requested'>): { ids:
  * in the sealed `error` and is checked by needsFetch only.)
  */
 export async function findIncompleteKundlis(prisma: PrismaClient, plan: Pick<RegistrationPlan, 'requested'>, batch: number, leaseMs: number, ayanamsa = 'LAHIRI'): Promise<string[]> {
-  const { ids, variants, versions } = sweepWantList(plan);
+  const { ids, variants, versions, ayanamsas } = sweepWantList(plan, ayanamsa);
   if (ids.length === 0) return [];
   const leaseSecs = Math.ceil(leaseMs / 1000);
   const failedSecs = Math.ceil(SWEEP_FAILED_RETRY_MS / 1000);
@@ -437,8 +441,8 @@ export async function findIncompleteKundlis(prisma: PrismaClient, plan: Pick<Reg
       AND k."id" = (SELECT k2."id" FROM "kundlis" k2 WHERE k2."user_id" = k."user_id" ORDER BY k2."created_at" DESC LIMIT 1)
       AND (k."queue_started_at" IS NULL OR k."queue_started_at" < now() - make_interval(secs => ${leaseSecs}))
       AND (
-        SELECT count(*) FROM unnest(${ids}::text[], ${variants}::text[], ${versions}::text[]) AS w("data_type", "variant", "calc_version")
-        JOIN "kundli_data" d ON d."kundli_id" = k."id" AND d."data_type" = w."data_type" AND d."variant" = w."variant" AND d."ayanamsa" = ${ayanamsa}
+        SELECT count(*) FROM unnest(${ids}::text[], ${variants}::text[], ${versions}::text[], ${ayanamsas}::text[]) AS w("data_type", "variant", "calc_version", "ayanamsa")
+        JOIN "kundli_data" d ON d."kundli_id" = k."id" AND d."data_type" = w."data_type" AND d."variant" = w."variant" AND d."ayanamsa" = w."ayanamsa"
         WHERE (d."status" = 'ready' AND (w."calc_version" IS NULL OR d."calc_version" = w."calc_version") AND (d."valid_to" IS NULL OR d."valid_to" > now()))
            OR (d."status" = 'fetching' AND d."fetch_started_at" > now() - interval '90 seconds')
            OR (d."status" = 'failed' AND d."fetched_at" > now() - make_interval(secs => ${failedSecs}))

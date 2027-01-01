@@ -31,6 +31,8 @@ export interface ChartDataType {
   legacyColumn?: string;
   /** Request parameters sent to Radha with every fetch of this type (e.g. `{ varga: 9 }` for `argala.d9`). Code-only, not in the table. */
   fixedParams?: Record<string, unknown>;
+  /** Code-only metadata describing the variant's method, ayanamsa, tradition, and purpose (not stored in `chart_data_types`). */
+  attributes?: Record<string, unknown>;
   sortOrder: number;
   label: string;
 }
@@ -171,6 +173,71 @@ function build(): ChartDataType[] {
       label: `D${f} divisional chart`,
     })
   );
+  // Four distinct D2 Hora variants pulled for every registrant alongside legacy `varga.d2`.
+  natal({
+    id: 'varga.d2.kashinath',
+    family: 'varga',
+    radhaType: 'd2',
+    tier: 'registration',
+    sortOrder: 130,
+    label: 'D2 Kashinatha Hora (Lahiri)',
+    fixedParams: { chart_method: 5, ayanamsa: 'LAHIRI' },
+    attributes: {
+      chart_method: 5,
+      ayanamsa: 'LAHIRI',
+      method_name: 'kashinatha_hora',
+      tradition: 'Jagannatha / Sanjay Rath',
+      purpose: 'Wealth and planetary lordship Hora strength under Lahiri ayanamsa (Kashinatha Hora)',
+    },
+  });
+  natal({
+    id: 'varga.d2.kp',
+    family: 'varga',
+    radhaType: 'd2',
+    tier: 'registration',
+    sortOrder: 131,
+    label: 'D2 Uma Shambu Hora (KP)',
+    fixedParams: { chart_method: 1, ayanamsa: 'KP' },
+    attributes: {
+      chart_method: 1,
+      ayanamsa: 'KP',
+      method_name: 'uma_shambu_pvr',
+      tradition: 'Parashara Parivritti Even-Reverse (PVR)',
+      purpose: 'Cyclic Parivritti Hora with even-sign reversal under Krishnamurti (KP) ayanamsa',
+    },
+  });
+  natal({
+    id: 'varga.d2.parashara_kp',
+    family: 'varga',
+    radhaType: 'd2',
+    tier: 'registration',
+    sortOrder: 132,
+    label: 'D2 Traditional Parashara Hora (KP)',
+    fixedParams: { chart_method: 2, ayanamsa: 'KP' },
+    attributes: {
+      chart_method: 2,
+      ayanamsa: 'KP',
+      method_name: 'traditional_parashara',
+      tradition: 'Traditional BPHS (Leo/Cancer)',
+      purpose: 'Solar/Lunar Leo-Cancer Hora wealth polarity under Krishnamurti (KP) ayanamsa',
+    },
+  });
+  natal({
+    id: 'varga.d2.kashinath_kp',
+    family: 'varga',
+    radhaType: 'd2',
+    tier: 'registration',
+    sortOrder: 133,
+    label: 'D2 Kashinatha Hora (KP)',
+    fixedParams: { chart_method: 5, ayanamsa: 'KP' },
+    attributes: {
+      chart_method: 5,
+      ayanamsa: 'KP',
+      method_name: 'kashinatha_hora',
+      tradition: 'Jagannatha / Sanjay Rath',
+      purpose: 'Wealth and rasi-lordship Hora strength under Krishnamurti (KP) ayanamsa (Kashinatha Hora)',
+    },
+  });
   [...GRAHA_DASHAS, ...RAASI_DASHAS].forEach((name, i) => {
     const legacy = LEGACY_DASHA[name];
     natal({
@@ -313,8 +380,9 @@ export function mergeChartTypes(rows: readonly ChartTypeRow[]): ChartDataType[] 
       served: r.served,
       calcVersion: r.calc_version,
       ...(r.legacy_column ? { legacyColumn: r.legacy_column } : {}),
-      // request parameters live in code only; keep them when a table row overrides the built-in entry
+      // request parameters and variant attributes live in code only; keep them when a table row overrides the built-in entry
       ...(CHART_TYPE_BY_ID.get(r.id)?.fixedParams ? { fixedParams: CHART_TYPE_BY_ID.get(r.id)!.fixedParams } : {}),
+      ...(CHART_TYPE_BY_ID.get(r.id)?.attributes ? { attributes: CHART_TYPE_BY_ID.get(r.id)!.attributes } : {}),
       sortOrder: r.sort_order,
       label: r.label,
     });

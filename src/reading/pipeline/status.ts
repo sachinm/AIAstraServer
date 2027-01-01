@@ -16,7 +16,7 @@ import { queueLog, queueLogError } from '../../lib/queueLogger.js';
 import type { ChartDataType } from '../chartData/catalog.js';
 import { loadRegistrationPlan } from '../chartData/registration.js';
 import { safeErrorText } from '../chartData/dbWriter.js';
-import { isMissingTable, parseKey } from '../chartData/store.js';
+import { isMissingTable, parseKey, resolveItemAyanamsa } from '../chartData/store.js';
 import { chartDataDeps } from '../chartData/tool.js';
 import { ACTIVATION_YEARS_AHEAD } from '../digest/activation.js';
 import { annualSetKeys } from '../digest/annualSet.js';
@@ -134,14 +134,16 @@ async function defaultClockSet(prisma: PrismaClient, kundliId: string): Promise<
 export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, now: Date, deps: PipelineLoadDeps = {}): Promise<{ input: ManifestInput; context: PipelineContext } | null> {
   const kundli = await prisma.kundli.findUnique({ where: { id: kundliId }, select: { user_id: true, digest_status: true, queue_started_at: true, last_sync_error: true } });
   if (!kundli) return null;
-  const [plan, rows, failed, appRow, account] = await Promise.all([
-    deps.plan ? deps.plan() : loadRegistrationPlan(chartDataDeps(prisma), now.getTime()),
+  const plan = deps.plan ? await deps.plan() : await loadRegistrationPlan(chartDataDeps(prisma), now.getTime());
+  const expectedAyanamsa = new Map(plan.requested.map((t) => [t.id, resolveItemAyanamsa(t, ayanamsa)]));
+  const ayanamsas = [...new Set([ayanamsa, ...expectedAyanamsa.values()])];
+  const [rows, failed, appRow, account] = await Promise.all([
     prisma.kundliData.findMany({
-      where: { kundli_id: kundliId, ayanamsa },
-      select: { data_type: true, variant: true, status: true, calc_version: true, fetch_started_at: true, fetched_at: true, valid_to: true },
+      where: { kundli_id: kundliId, ayanamsa: { in: ayanamsas } },
+      select: { data_type: true, variant: true, ayanamsa: true, status: true, calc_version: true, fetch_started_at: true, fetched_at: true, valid_to: true },
     }),
     // the failure count lives in the (sealed) error of failed rows only
-    prisma.kundliData.findMany({ where: { kundli_id: kundliId, ayanamsa, status: 'failed' }, select: { data_type: true, variant: true, error: true } }),
+    prisma.kundliData.findMany({ where: { kundli_id: kundliId, ayanamsa: { in: ayanamsas }, status: 'failed' }, select: { data_type: true, variant: true, ayanamsa: true, error: true } }),
     prisma.kundliData.findFirst({ where: { kundli_id: kundliId, data_type: 'dasha.applicable', variant: '', ayanamsa, status: 'ready' }, select: { payload: true } }),
     // doc 14 §3: the sweeps skip inactive accounts; the status says so instead of `pulling`. An account that cannot be
     // read counts as active (today's stages).
@@ -153,13 +155,14 @@ export async function loadPipelineInput(prisma: PrismaClient, kundliId: string, 
       }
     })(),
   ]);
-  const errors = new Map(failed.map((r) => [`${r.data_type}|${r.variant}`, r.error]));
-  const stored: StoredStatusRow[] = rows.map((r) => ({
+  const errors = new Map(failed.map((r) => [`${r.data_type}|${r.variant}|${r.ayanamsa ?? ayanamsa}`, r.error]));
+  const matchingRows = rows.filter((r) => (r.ayanamsa ?? ayanamsa) === (expectedAyanamsa.get(r.data_type) ?? ayanamsa));
+  const stored: StoredStatusRow[] = matchingRows.map((r) => ({
     dataType: r.data_type,
     variant: r.variant,
     status: r.status,
     calcVersion: r.calc_version,
-    error: errors.get(`${r.data_type}|${r.variant}`) ?? null,
+    error: errors.get(`${r.data_type}|${r.variant}|${r.ayanamsa ?? ayanamsa}`) ?? null,
     fetchStartedAt: r.fetch_started_at,
     fetchedAt: r.fetched_at,
     validTo: r.valid_to,

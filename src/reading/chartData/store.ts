@@ -44,6 +44,7 @@ export interface RowKey {
 }
 
 export interface StoredRow extends RowKey {
+  ayanamsa?: string;
   params: Record<string, unknown>;
   calcVersion: string | null;
   payload: unknown;
@@ -223,15 +224,38 @@ export function parseKey(key: string, types: ReadonlyMap<string, ChartDataType>)
 }
 
 /**
+ * Resolve the ayanamsa for a catalog item from `type.fixedParams.ayanamsa` (trimmed, uppercased),
+ * falling back to normalized `fallback` (default `'LAHIRI'`).
+ */
+export function resolveItemAyanamsa(type: Pick<ChartDataType, 'fixedParams'>, fallback = 'LAHIRI'): string {
+  const raw = type.fixedParams?.ayanamsa;
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim().toUpperCase();
+  return typeof fallback === 'string' && fallback.trim() !== '' ? fallback.trim().toUpperCase() : 'LAHIRI';
+}
+
+/**
  * What is sent to Radha for a parsed key. Radha reads fixed options (the varga of arudhas.dN / argala.dN, the system of
- * the year dasha, an annual chart's divisional_chart_factor) only from inside `params`; top-level fields are ignored there.
- * The annual `year` stays top-level.
+ * the year dasha, the chart_method of D2 variants, an annual chart's divisional_chart_factor) only from inside `params`;
+ * top-level fields are ignored there, except `year` (for annual types) and `ayanamsa` (when present in fixedParams/params).
  */
 export function radhaRequestFields(type: ChartDataType, params: Record<string, unknown>): Record<string, unknown> {
-  const inner: Record<string, unknown> = Object.fromEntries(Object.keys(type.fixedParams ?? {}).map((k) => [k, params[k]]));
+  const rawAyanamsa = params.ayanamsa ?? type.fixedParams?.ayanamsa;
+  const ayanamsa = typeof rawAyanamsa === 'string' && rawAyanamsa.trim() !== '' ? rawAyanamsa.trim().toUpperCase() : undefined;
+  const inner: Record<string, unknown> = Object.fromEntries(
+    Object.keys(type.fixedParams ?? {})
+      .filter((k) => k !== 'ayanamsa')
+      .map((k) => [k, params[k]])
+  );
   if (type.variantKind === 'year' && params[ANNUAL_DIVISIONAL_OPTION] != null) inner[ANNUAL_DIVISIONAL_OPTION] = params[ANNUAL_DIVISIONAL_OPTION];
-  if (!Object.keys(inner).length) return params;
-  return type.variantKind === 'year' ? { year: params.year, params: inner } : { params: inner };
+  if (!Object.keys(inner).length) {
+    if (!ayanamsa) return params;
+    return { ...(type.variantKind === 'year' ? { year: params.year } : {}), ayanamsa };
+  }
+  return {
+    ...(ayanamsa ? { ayanamsa } : {}),
+    ...(type.variantKind === 'year' ? { year: params.year } : {}),
+    params: inner,
+  };
 }
 
 export function isMissingTable(err: unknown): boolean {
@@ -332,7 +356,7 @@ export function movingTypeError(id: string): string {
 
 export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: string[], opts: EnsureOptions = {}): Promise<Record<string, ChartItem>> {
   const now = opts.now ?? Date.now;
-  const ayanamsa = opts.ayanamsa ?? 'LAHIRI';
+  const defaultAyanamsa = opts.ayanamsa ?? 'LAHIRI';
   const leaseMs = opts.leaseMs ?? 90_000;
   const pollMs = opts.pollMs ?? 500;
   const { repo } = deps;
@@ -340,28 +364,48 @@ export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: 
   const types = await loadTypes(repo, now());
 
   const out: Record<string, ChartItem> = {};
-  const wanted: { key: string; id: string; variant: string; params: Record<string, unknown>; type: ChartDataType }[] = [];
+  const wanted: { key: string; id: string; variant: string; params: Record<string, unknown>; type: ChartDataType; ayanamsa: string }[] = [];
   for (const key of [...new Set(keys)]) {
     const p = parseKey(key, types);
     if (p.error || !p.type) out[key] = { key, id: p.id, variant: p.variant, status: 'failed', source: null, payload: null, error: p.error };
     else if (p.type.changeClass === 'moving') out[key] = { key, id: p.id, variant: p.variant, status: 'failed', source: null, payload: null, error: movingTypeError(p.id) };
-    else wanted.push({ key, id: p.id, variant: p.variant, params: p.params, type: p.type });
+    else wanted.push({ key, id: p.id, variant: p.variant, params: p.params, type: p.type, ayanamsa: resolveItemAyanamsa(p.type, defaultAyanamsa) });
   }
   if (!wanted.length) return out;
+
+  const groupByAyanamsa = <T extends { ayanamsa: string }>(items: readonly T[]): Map<string, T[]> => {
+    const grouped = new Map<string, T[]>();
+    for (const item of items) {
+      const list = grouped.get(item.ayanamsa);
+      if (list) list.push(item);
+      else grouped.set(item.ayanamsa, [item]);
+    }
+    return grouped;
+  };
 
   let degraded = false;
   let rows: StoredRow[] = [];
   try {
-    const keys = wanted.map((w) => ({ dataType: w.id, variant: w.variant }));
-    rows = opts.noFetch && opts.statusOnly && repo.readRowStatus ? await repo.readRowStatus(kundliId, keys, ayanamsa) : await repo.readRows(kundliId, keys, ayanamsa);
+    const readStatus = Boolean(opts.noFetch && opts.statusOnly && repo.readRowStatus);
+    const byAy = groupByAyanamsa(wanted);
+    rows = (
+      await Promise.all(
+        [...byAy.entries()].map(async ([groupAyanamsa, items]) => {
+          const rowKeys = items.map((w) => ({ dataType: w.id, variant: w.variant }));
+          const fetched = readStatus ? await repo.readRowStatus!(kundliId, rowKeys, groupAyanamsa) : await repo.readRows(kundliId, rowKeys, groupAyanamsa);
+          return fetched.map((r) => ({ ...r, ayanamsa: r.ayanamsa ?? groupAyanamsa }));
+        })
+      )
+    ).flat();
   } catch (err) {
     if (!isMissingTable(err)) throw err;
     degraded = true;
   }
-  const rowOf = (w: { id: string; variant: string }) => rows.find((r) => r.dataType === w.id && r.variant === w.variant);
+  const rowOf = (w: { id: string; variant: string; ayanamsa: string }) =>
+    rows.find((r) => r.dataType === w.id && r.variant === w.variant && (r.ayanamsa ?? w.ayanamsa) === w.ayanamsa);
 
-  // legacy columns for items with no row
-  const legacyNeeded = wanted.filter((w) => !rowOf(w) && w.type.legacyColumn && w.variant === '');
+  // legacy columns for LAHIRI items with no row (never copy Lahiri legacy columns into non-Lahiri rows)
+  const legacyNeeded = wanted.filter((w) => w.ayanamsa === 'LAHIRI' && !rowOf(w) && w.type.legacyColumn && w.variant === '');
   const legacy = legacyNeeded.length ? await repo.readLegacy(kundliId, legacyNeeded.map((w) => w.type.legacyColumn!)) : {};
 
   const toFetch: typeof wanted = [];
@@ -369,13 +413,13 @@ export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: 
   const writeThroughs: Promise<void>[] = [];
   for (const w of wanted) {
     const row = rowOf(w);
-    const legacyValue = !row && w.type.legacyColumn ? legacy[w.type.legacyColumn] : undefined;
+    const legacyValue = !row && w.ayanamsa === 'LAHIRI' && w.type.legacyColumn ? legacy[w.type.legacyColumn] : undefined;
     if (legacyValue != null) {
       out[w.key] = { key: w.key, id: w.id, variant: w.variant, status: 'ready', source: 'legacy', payload: legacyValue };
       if (!degraded) {
         // write through so the next read is a row (best effort)
         writeThroughs.push(
-          repo.complete(kundliId, { dataType: w.id, variant: '' }, ayanamsa, { status: 'ready', payload: legacyValue, calcVersion: 'legacy' }).catch(() => undefined)
+          repo.complete(kundliId, { dataType: w.id, variant: '' }, w.ayanamsa, { status: 'ready', payload: legacyValue, calcVersion: 'legacy' }).catch(() => undefined)
         );
       }
       continue;
@@ -407,7 +451,7 @@ export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: 
     if (!degraded) {
       let owned = false;
       try {
-        owned = await repo.claim(kundliId, key, w.params, ayanamsa, leaseMs);
+        owned = await repo.claim(kundliId, key, w.params, w.ayanamsa, leaseMs);
       } catch (err) {
         if (!isMissingTable(err)) throw err;
         degraded = true;
@@ -421,7 +465,9 @@ export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: 
     let result: FetchResult;
     try {
       // fixed options go inside `params`, or the D1 / default-system answer would be stored under the option's key
-      const payload = await fetcher(req!, w.type.radhaType, radhaRequestFields(w.type, w.params));
+      const extra = radhaRequestFields(w.type, w.params);
+      if (w.ayanamsa !== 'LAHIRI' && extra.ayanamsa == null) extra.ayanamsa = w.ayanamsa;
+      const payload = await fetcher(req!, w.type.radhaType, extra);
       result = { status: 'ready', payload, calcVersion: w.type.calcVersion };
     } catch (err) {
       const message = (err as Error).message?.slice(0, 500) ?? 'failed';
@@ -433,7 +479,7 @@ export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: 
         if (mark.validTo) console.warn(JSON.stringify({ msg: 'chart row given up after repeated identical failures', type: w.id, variant: w.variant, failures: mark.failures }));
       }
     }
-    if (!degraded) await repo.complete(kundliId, key, ayanamsa, result);
+    if (!degraded) await repo.complete(kundliId, key, w.ayanamsa, result);
     out[w.key] =
       result.status === 'ready'
         ? { key: w.key, id: w.id, variant: w.variant, status: 'ready', source: 'radha', payload: result.payload }
@@ -446,9 +492,17 @@ export async function ensureChartData(deps: EnsureDeps, kundliId: string, keys: 
     let pending = waiting;
     while (pending.length && now() < deadline) {
       await new Promise((r) => setTimeout(r, pollMs));
-      const fresh = await repo.readRows(kundliId, pending.map((w) => ({ dataType: w.id, variant: w.variant })), ayanamsa);
+      const pendingByAy = groupByAyanamsa(pending);
+      const fresh = (
+        await Promise.all(
+          [...pendingByAy.entries()].map(async ([groupAyanamsa, items]) => {
+            const fetched = await repo.readRows(kundliId, items.map((w) => ({ dataType: w.id, variant: w.variant })), groupAyanamsa);
+            return fetched.map((r) => ({ ...r, ayanamsa: r.ayanamsa ?? groupAyanamsa }));
+          })
+        )
+      ).flat();
       pending = pending.filter((w) => {
-        const row = fresh.find((r) => r.dataType === w.id && r.variant === w.variant);
+        const row = fresh.find((r) => r.dataType === w.id && r.variant === w.variant && (r.ayanamsa ?? w.ayanamsa) === w.ayanamsa);
         if (row && row.status !== 'fetching') {
           out[w.key] = toItem(w.key, w.id, w.variant, row);
           return false;
@@ -759,6 +813,7 @@ export function basePrismaChartDataRepo(prisma: PrismaClient): ChartDataRepo {
       return rows.map((r) => ({
         dataType: r.data_type,
         variant: r.variant,
+        ayanamsa: r.ayanamsa,
         params: (r.params ?? {}) as Record<string, unknown>,
         calcVersion: r.calc_version,
         payload: r.payload,
@@ -775,11 +830,12 @@ export function basePrismaChartDataRepo(prisma: PrismaClient): ChartDataRepo {
       // 2026-11-19: 3,087 calls, 643 ms mean)
       const rows = await prisma.kundliData.findMany({
         where: { kundli_id: kundliId, ayanamsa, OR: keys.map((k) => ({ data_type: k.dataType, variant: k.variant })) },
-        select: { data_type: true, variant: true, status: true, calc_version: true, error: true, fetch_started_at: true, fetched_at: true, valid_to: true },
+        select: { data_type: true, variant: true, ayanamsa: true, status: true, calc_version: true, error: true, fetch_started_at: true, fetched_at: true, valid_to: true },
       });
       return rows.map((r) => ({
         dataType: r.data_type,
         variant: r.variant,
+        ayanamsa: r.ayanamsa,
         params: {},
         calcVersion: r.calc_version,
         payload: null,
