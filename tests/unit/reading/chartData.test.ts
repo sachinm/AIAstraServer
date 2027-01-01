@@ -126,7 +126,9 @@ describe('catalog', () => {
     const m17 = readFileSync(path.resolve('prisma/migrations/20261031110000_reading_m17_radha_reading_types/migration.sql'), 'utf8');
     const m34 = readFileSync(path.resolve('prisma/migrations/20261106060000_reading_m34_deep_varga_chart_types/migration.sql'), 'utf8');
     const m46 = readFileSync(path.resolve('prisma/migrations/20261109120100_dasha_levels_m46/migration.sql'), 'utf8');
+    const m65 = readFileSync(path.resolve('prisma/migrations/20270101100000_d2_hora_variants_m65/migration.sql'), 'utf8');
     const m46Ids = ['dasha.narayana.l3', 'dasha.deep'];
+    const m65Ids = ['varga.d2.kashinath', 'varga.d2.kp', 'varga.d2.parashara_kp', 'varga.d2.kashinath_kp'];
     const m9Ids = ['dasha.applicable', 'relations', 'benefic_malefic', 'dignities', 'bhava', 'annual.tithi_pravesha_dasha', 'transit'];
     const m12Ids = ['transit_contacts'];
     const m14Ids = ['prashna'];
@@ -153,7 +155,7 @@ describe('catalog', () => {
     const pressureSrc = readFileSync(path.resolve('src/reading/self/sub/pressure.ts'), 'utf8');
     expect(pressureSrc).toMatch(/async function ensureTypeRow[\s\S]*chartDataType\.upsert/);
     for (const id of loaderSeeded) for (const sql of [m7, m9, m11, m12, m14, m15, m16, m17, m34]) expect(sql).not.toContain(`('${id}', `);
-    for (const t of BUILTIN_CHART_TYPES.filter((x) => !loaderSeeded.includes(x.id))) {
+    for (const t of BUILTIN_CHART_TYPES.filter((x) => !loaderSeeded.includes(x.id) && !m65Ids.includes(x.id))) {
       const sql = m46Ids.includes(t.id) ? m46 : isM34(t.id) ? m34 : isM17(t.id) ? m17 : m16Ids.includes(t.id) ? m16 : m15Ids.includes(t.id) ? m15 : m14Ids.includes(t.id) ? m14 : m12Ids.includes(t.id) ? m12 : isM11(t.id) ? m11 : m9Ids.includes(t.id) ? m9 : m7;
       expect(sql).toContain(seedRow(t, m14Relabel[t.id] ?? t.label));
       if (m14Relabel[t.id]) {
@@ -161,6 +163,11 @@ describe('catalog', () => {
         expect(m14).toContain(`WHERE "id" = '${t.id}'`);
       }
     }
+    for (const id of m65Ids) {
+      const t = CHART_TYPE_BY_ID.get(id)!;
+      expect(m65).toContain(`('${t.id}', '${t.family}', '${t.radhaType}', '${t.changeClass}', '${t.tier}', '${t.variantKind}', true, '5', NULL, ${t.sortOrder}, '${t.label}')`);
+    }
+    expect(m65).toContain('ON CONFLICT ("id") DO UPDATE');
     for (const id of [...m9Ids, ...m12Ids, ...m14Ids]) expect(m7).not.toContain(`('${id}', `);
     for (const id of m12Ids) expect(m9 + m11).not.toContain(`('${id}', `);
     for (const id of m14Ids) expect(m9 + m11 + m12).not.toContain(`('${id}', `);

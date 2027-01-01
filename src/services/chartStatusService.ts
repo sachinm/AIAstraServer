@@ -6,7 +6,7 @@ import type { PrismaClient } from '@prisma/client';
 import { getKundliSyncLeaseMs } from '../config/env.js';
 import { chartDataDeps } from '../reading/chartData/tool.js';
 import { loadRegistrationPlan } from '../reading/chartData/registration.js';
-import { CURRENT_VARIANT, isMissingTable, type EnsureDeps } from '../reading/chartData/store.js';
+import { CURRENT_VARIANT, isMissingTable, resolveItemAyanamsa, type EnsureDeps } from '../reading/chartData/store.js';
 import type { ChartDataType } from '../reading/chartData/catalog.js';
 import { isReadingEngineEnabled } from '../reading/config.js';
 
@@ -67,7 +67,7 @@ export function chartStatusFrom(i: ChartStatusInput): ChartStatus {
 const SETTLED = new Set(['ready', 'failed', 'unsupported']);
 
 function countSettled(types: readonly ChartDataType[], settled: ReadonlySet<string>): number {
-  return types.filter((t) => settled.has(`${t.id}|${t.variantKind === 'year' ? CURRENT_VARIANT : ''}`)).length;
+  return types.filter((t) => settled.has(`${t.id}|${t.variantKind === 'year' ? CURRENT_VARIANT : ''}|${resolveItemAyanamsa(t, 'LAHIRI')}`)).length;
 }
 
 export async function getChartStatus(prisma: PrismaClient, userId: string, deps?: EnsureDeps): Promise<ChartStatus> {
@@ -80,15 +80,19 @@ export async function getChartStatus(prisma: PrismaClient, userId: string, deps?
     }),
     loadRegistrationPlan(deps ?? chartDataDeps(prisma)),
   ]);
+  const ayanamsas = [...new Set(['LAHIRI', ...plan.requested.map((t) => resolveItemAyanamsa(t, 'LAHIRI'))])];
   const rows = kundli
     ? await prisma.kundliData
-        .findMany({ where: { kundli_id: kundli.id, ayanamsa: 'LAHIRI' }, select: { data_type: true, variant: true, status: true } })
+        .findMany({
+          where: { kundli_id: kundli.id, ayanamsa: { in: ayanamsas } },
+          select: { data_type: true, variant: true, ayanamsa: true, status: true },
+        })
         .catch((err: unknown) => {
           if (isMissingTable(err)) return [];
           throw err;
         })
     : [];
-  const settled = new Set(rows.filter((r) => SETTLED.has(r.status)).map((r) => `${r.data_type}|${r.variant}`));
+  const settled = new Set(rows.filter((r) => SETTLED.has(r.status)).map((r) => `${r.data_type}|${r.variant}|${r.ayanamsa ?? 'LAHIRI'}`));
   return chartStatusFrom({
     profileComplete: user?.profile_complete !== false,
     hasKundli: Boolean(kundli),
